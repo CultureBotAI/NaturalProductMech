@@ -44,11 +44,12 @@ just seed-canary <IDENTIFIER>   # one record — the `identifier` column of PATH
 just seed-apply [--prune]       # --prune only when stale records should be removed
 ```
 
-`validate-products` is the one gate outside `just qc` that is meant to be. Read
-[docs/agents/tooling.md](docs/agents/tooling.md) for its details, before running
-`report`, `docs-stats`, `report-label-drift`, `source-queue`, `worklist`,
-`review-queue` or `new-history`, and before running, interpreting or presenting
-the structure and text maps (`chemical-map*`, `embed*`). Read
+`validate-products` is the one gate outside `just qc` that is meant to be.
+[docs/agents/tooling.md](docs/agents/tooling.md) has its details, one-line notes
+on the other recipes (`report`, `docs-stats`, `report-label-drift`,
+`source-queue`, `worklist`, `review-queue`, `new-history`, `chemical-map`,
+`embed`) and what separates the structure map from the text map: read it before
+interpreting or presenting either map. Read
 [docs/agents/upstream-refresh.md](docs/agents/upstream-refresh.md) before any
 `extract-*` recipe, `data/raw/` inventory refresh or sibling-pin advance.
 

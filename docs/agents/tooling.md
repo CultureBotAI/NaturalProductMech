@@ -2,12 +2,13 @@
 
 Detail moved out of [AGENTS.md](../../AGENTS.md) (read by Claude Code as
 `CLAUDE.md`), whose rules apply to everything here. Read this page for the
-id<->label gate; before running the reporting, source-queue, curation-queue or
-`new-history` recipes; before running, interpreting or presenting the structure
-and text maps; before re-pinning claw, re-vendoring an artifact or debugging a
-`vendored-sync` or `tests/test_vendored_artifacts.py` failure; and before
-changing a dependency or relying on the `chemistry` extra. Bare `just` lists
-every recipe with its purpose.
+id<->label gate; for one-line notes on the reporting, source-queue,
+curation-queue, `new-history`, `chemical-map` and `embed` recipes; before
+interpreting or presenting the structure and text maps; before re-pinning claw,
+re-vendoring an artifact or debugging a `vendored-sync` or
+`tests/test_vendored_artifacts.py` failure; and before changing a dependency or
+relying on the `chemistry` extra. Bare `just` lists every recipe with its
+purpose.
 
 ## More commands
 
