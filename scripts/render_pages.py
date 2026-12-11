@@ -75,6 +75,7 @@ COVERAGE_FIELDS = [
 sys.path.insert(0, str(REPO_ROOT / "src"))
 from naturalproductmech.grading import CAUSAL_BASES  # noqa: E402
 from naturalproductmech.graph_components import read_natural_product  # noqa: E402
+from naturalproductmech.site_diagram import reviewed_diagram  # noqa: E402
 
 
 def corpus_commit() -> str:
@@ -222,7 +223,7 @@ def build_record(path: Path, doc: dict[str, Any]) -> dict[str, Any]:
                   "object_label": labels.get(e.get("object"), e.get("object", "")),
                   "references": references(e)}
                  for e in g.get("edges") or []]
-        graphs.append({**g, "edges": edges})
+        graphs.append({**g, "edges": edges, "diagram": reviewed_diagram(doc["identifier"], g)})
 
     return {
         "label": doc.get("label", ""),
