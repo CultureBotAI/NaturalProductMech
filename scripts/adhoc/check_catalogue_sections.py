@@ -5,6 +5,7 @@ Run --counts-only to measure candidate sections before modifying the browser.
 import argparse
 import re
 from collections import Counter
+from functools import partial
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urljoin
@@ -127,11 +128,11 @@ def browser_test(url, values):
             for fault in ("missing script", "missing control", "invalid vector", "unknown bookmark"):
                 failed = browser.new_page()
                 errors = []
-                failed.on("pageerror", lambda error: errors.append(str(error)))
+                failed.on("pageerror", errors.append)
                 if fault == "missing script":
                     failed.route("**/record-facets.js", lambda route: route.abort())
                 elif fault in ("invalid vector", "missing control"):
-                    def change_html(route):
+                    def change_html(fault, route):
                         response = route.fetch()
                         html = response.text()
                         if fault == "invalid vector":
@@ -142,12 +143,13 @@ def browser_test(url, values):
                                                     '', html, count=1, flags=re.S)
                         assert changed == 1
                         route.fulfill(response=response, body=html)
-                    failed.route(address + "*", change_html)
+                    failed.route(address + "*", partial(change_html, fault))
                 clean = address + "?from=reader&content-layout=list"
                 signed = clean + "&content-xrefs=" + ("future" if fault == "unknown bookmark" else "present")
                 failed.goto(signed)
                 expect(failed).to_have_url(signed)
-                expect(failed.locator("#content-unavailable")).to_contain_text("selected content filters are unavailable")
+                note = failed.locator("#content-unavailable")
+                expect(note).to_contain_text("selected content filters are unavailable")
                 expect(failed.locator(status)).to_be_hidden()
                 expect(failed.locator(rows_selector + ":visible")).to_have_count(0)
                 failed.get_by_role("button", name="Reset").click()
@@ -155,7 +157,8 @@ def browser_test(url, values):
                 expect(failed.locator(rows_selector + ":visible").first).to_be_visible()
                 expect(failed.locator(status)).to_be_visible()
                 if fault == "invalid vector":
-                    expect(failed.locator(rows_selector).filter(has_text="Content assessment unavailable")).to_have_count(1)
+                    invalid = failed.locator(rows_selector).filter(has_text="Content assessment unavailable")
+                    expect(invalid).to_have_count(1)
                 assert not errors, errors
                 failed.close()
         offline = browser.new_page(java_script_enabled=False)
