@@ -3,6 +3,7 @@
 Run --counts-only to measure candidate sections before modifying the browser.
 """
 import argparse
+import re
 from collections import Counter
 from html.parser import HTMLParser
 from pathlib import Path
@@ -116,13 +117,47 @@ def browser_test(url, values):
             assert {f"{group}/{dest}" for dest in actual} == scoped
             assert not errors, errors
             page.close()
-        failed = browser.new_page()
-        failed.route("**/record-facets.js", lambda route: route.abort())
-        failed.goto(url + "?content-xrefs=present&from=reader")
-        expect(failed.locator("#content-unavailable")).to_be_visible()
-        assert "content-xrefs=present" in failed.url
-        failed.locator("#browse-search [type=reset]").click()
-        assert "content-xrefs" not in failed.url and "from=reader" in failed.url
+        group = min({path.split("/")[0] for path in values},
+                    key=lambda name: sum(path.startswith(name + "/") for path in values))
+        subset_url = urljoin(url, group + "/index.html")
+        for address, rows_selector, status in (
+            (url, "li[data-search]", "#browse-status"),
+            (subset_url, "tr.pathway-row", "#pathway-status"),
+        ):
+            for fault in ("missing script", "missing control", "invalid vector", "unknown bookmark"):
+                failed = browser.new_page()
+                errors = []
+                failed.on("pageerror", lambda error: errors.append(str(error)))
+                if fault == "missing script":
+                    failed.route("**/record-facets.js", lambda route: route.abort())
+                elif fault in ("invalid vector", "missing control"):
+                    def change_html(route):
+                        response = route.fetch()
+                        html = response.text()
+                        if fault == "invalid vector":
+                            html, changed = re.subn(r'data-content-vector="[+?/-]+"',
+                                                    'data-content-vector="invalid"', html, count=1)
+                        else:
+                            html, changed = re.subn(r'<label><span>Cross-references</span>.*?</label>',
+                                                    '', html, count=1, flags=re.S)
+                        assert changed == 1
+                        route.fulfill(response=response, body=html)
+                    failed.route(address + "*", change_html)
+                clean = address + "?from=reader&content-layout=list"
+                signed = clean + "&content-xrefs=" + ("future" if fault == "unknown bookmark" else "present")
+                failed.goto(signed)
+                expect(failed).to_have_url(signed)
+                expect(failed.locator("#content-unavailable")).to_contain_text("selected content filters are unavailable")
+                expect(failed.locator(status)).to_be_hidden()
+                expect(failed.locator(rows_selector + ":visible")).to_have_count(0)
+                failed.get_by_role("button", name="Reset").click()
+                expect(failed).to_have_url(clean)
+                expect(failed.locator(rows_selector + ":visible").first).to_be_visible()
+                expect(failed.locator(status)).to_be_visible()
+                if fault == "invalid vector":
+                    expect(failed.locator(rows_selector).filter(has_text="Content assessment unavailable")).to_have_count(1)
+                assert not errors, errors
+                failed.close()
         offline = browser.new_page(java_script_enabled=False)
         offline.goto(url)
         assert offline.locator("li .mech-content-strip[aria-label]").count() == len(values)

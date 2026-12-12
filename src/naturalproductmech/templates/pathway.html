@@ -73,7 +73,6 @@ filed under this pathway. {{ pathway.blurb }}</p>
 <script>
 (function () {
   var form = document.getElementById('pathway-filter');
-  {% include "content_filters.js" %}
   var q = document.getElementById('pathway-q');
   var claim = document.getElementById('pathway-claim');
   var bgc = document.getElementById('pathway-bgc');
@@ -81,6 +80,7 @@ filed under this pathway. {{ pathway.blurb }}</p>
   var sortEl = document.getElementById('pathway-sort');
   var status = document.getElementById('pathway-status');
   var rows = Array.prototype.slice.call(document.querySelectorAll('tr.pathway-row'));
+  {% include "content_filters.js" %}
   if (!form || !q) return;
   if (window.location && window.location.search) {
     var params = new URLSearchParams(window.location.search);
@@ -136,7 +136,10 @@ filed under this pathway. {{ pathway.blurb }}</p>
         return la.localeCompare(lb);
       }).forEach(function (r) { tbody.appendChild(r); });
     }
-    if (status) status.textContent = 'Showing ' + n + ' of ' + rows.length + ' compounds.';
+    if (status) {
+      status.hidden = contentUnavailable;
+      status.textContent = 'Showing ' + n + ' of ' + rows.length + ' compounds.';
+    }
   }
   q.addEventListener('input', update);
   controls.forEach(function (select) { select.addEventListener('change', update); });
@@ -147,7 +150,7 @@ filed under this pathway. {{ pathway.blurb }}</p>
   form.addEventListener('submit', function (e) { e.preventDefault(); update(); });
   form.addEventListener('reset', function (e) {
     e.preventDefault();
-    controls.forEach(function (control) { control.value = ''; });
+    resetContent();
     q.value = ''; claim.value = ''; bgc.checked = false; occ.checked = false;
     if (sortEl) sortEl.value = 'label-asc';
     update();

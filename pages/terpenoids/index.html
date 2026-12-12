@@ -59,11 +59,11 @@ filed under this pathway. </p>
       <div class="browse-controls">
         <button type="reset">Reset</button>
       </div>
-<details id="content-filters" hidden data-profile='{"features": [{"key": "xrefs", "label": "Cross-references", "short": "Xref"}, {"key": "grounding", "label": "Identifier grounding note", "short": "Note"}, {"key": "questions", "label": "Open questions", "short": "Q"}], "version": 1}' data-labels='{"inapplicable": "Inapplicable", "missing": "Not recorded", "present": "Recorded", "unassessed": "Not assessed"}'>
+<details id="content-filters" hidden>
   <summary>Record content</summary>
   <fieldset class="mech-content-filters"><legend>Record content</legend><label><span>Cross-references</span><select data-content-filter="xrefs" name="content-xrefs"><option value="">Any</option><option value="present">Recorded (159)</option><option value="missing">Not recorded (54)</option></select></label><label><span>Identifier grounding note</span><select data-content-filter="grounding" name="content-grounding"><option value="">Any</option><option value="present">Recorded (174)</option><option value="missing">Not recorded (39)</option></select></label><label><span>Open questions</span><select data-content-filter="questions" name="content-questions"><option value="">Any</option><option value="present">Recorded (23)</option><option value="missing">Not recorded (190)</option></select></label></fieldset>
 </details>
-<p id="content-unavailable" hidden>Content filters could not load. Search and other filters are available.</p>
+<p id="content-unavailable" role="status" hidden></p>
     </form>
   </aside>
   <div class="results-main">
@@ -3124,36 +3124,6 @@ filed under this pathway. </p>
 <script>
 (function () {
   var form = document.getElementById('pathway-filter');
-// Both the corpus and filing-pathway pages use this signed record profile.
-var panel = document.getElementById('content-filters');
-var controls = panel ? Array.from(panel.querySelectorAll('[data-content-filter]')) : [];
-var facets = panel && globalThis.MechContentFacets &&
-  globalThis.MechContentFacets.create(JSON.parse(panel.dataset.profile));
-if (panel) {
-  panel.hidden = !facets;
-  document.getElementById('content-unavailable').hidden = Boolean(facets);
-  var labels = JSON.parse(panel.dataset.labels);
-  var initial = new URLSearchParams(window.location.search);
-  controls.forEach(function (control) {
-    var value = initial.get(control.name);
-    if (Object.hasOwn(labels, value)) {
-      control.value = value;
-      if (control.selectedIndex < 0) control.add(new Option(labels[value] + ' (0)', value, false, true));
-      panel.open = true;
-    }
-  });
-}
-function matchContent() {
-  return facets && facets.matching(Object.fromEntries(
-    controls.map(function (control) { return [control.dataset.contentFilter, control.value]; })
-  ));
-}
-function rememberContent(url) {
-  controls.forEach(function (control) {
-    if (control.value) url.searchParams.set(control.name, control.value);
-    else url.searchParams.delete(control.name);
-  });
-}
   var q = document.getElementById('pathway-q');
   var claim = document.getElementById('pathway-claim');
   var bgc = document.getElementById('pathway-bgc');
@@ -3161,6 +3131,95 @@ function rememberContent(url) {
   var sortEl = document.getElementById('pathway-sort');
   var status = document.getElementById('pathway-status');
   var rows = Array.prototype.slice.call(document.querySelectorAll('tr.pathway-row'));
+// Native form state survives an unavailable optional renderer or a missing control.
+var contentProfile = {"features": [{"key": "xrefs", "label": "Cross-references", "short": "Xref"}, {"key": "grounding", "label": "Identifier grounding note", "short": "Note"}, {"key": "questions", "label": "Open questions", "short": "Q"}], "version": 1};
+var stateLabels = {"inapplicable": "Inapplicable", "missing": "Not recorded", "present": "Recorded", "unassessed": "Not assessed"};
+var featureKeys = contentProfile.features.map(feature => feature.key);
+var selectedContent = new Map();
+var panel = document.getElementById('content-filters');
+var unavailableNote = document.getElementById('content-unavailable');
+var controls = panel ? Array.from(panel.querySelectorAll('[data-content-filter]')) : [];
+var counts;
+var contentUnavailable = false;
+var facets = readContent();
+if (panel) panel.hidden = !facets;
+
+function readContent() {
+  if (!panel || controls.length !== featureKeys.length || !featureKeys.every(key =>
+    controls.some(control => control.dataset.contentFilter === key))) return null;
+  try {
+    var reader = globalThis.MechContentFacets.create(contentProfile);
+    try {
+      counts = reader.counts(rows.map(row => row.dataset.contentVector));
+    } catch {
+      var valid = reader.matching({});
+      rows.forEach(function (row) {
+        try { valid(row.dataset.contentVector); }
+        catch { row.querySelector('.mech-content-strip')?.replaceWith('Content assessment unavailable'); }
+      });
+      return null;
+    }
+    return reader;
+  } catch { return null; }
+}
+
+function restoreContent() {
+  selectedContent.clear();
+  var params = new URLSearchParams(globalThis.location?.search || '');
+  featureKeys.forEach(function (key) {
+    var state = params.get('content-' + key);
+    if (state) selectedContent.set(key, state);
+  });
+  controls.forEach(function (control) {
+    var key = control.dataset.contentFilter;
+    var state = selectedContent.get(key) || '';
+    control.value = state;
+    if (control.selectedIndex < 0) {
+      var known = Object.hasOwn(stateLabels, state);
+      var label = known ? stateLabels[state] : 'Unsupported content state';
+      label += facets && known ? ' (' + counts[key][state] + ')' : ' (count unavailable)';
+      var option = new Option(label, state, false, true);
+      option.dataset.bookmark = '';
+      control.add(option);
+    }
+    if (state) panel.open = true;
+  });
+}
+restoreContent();
+
+controls.forEach(function (control) {
+  control.addEventListener('change', function () {
+    var key = control.dataset.contentFilter;
+    if (control.value) selectedContent.set(key, control.value);
+    else selectedContent.delete(key);
+  });
+});
+
+function matchContent() {
+  controls.forEach(function (control) {
+    control.querySelectorAll('option[data-bookmark]:not(:checked)').forEach(option => option.remove());
+  });
+  contentUnavailable = selectedContent.size > 0 && (!facets ||
+    Array.from(selectedContent.values()).some(state => !Object.hasOwn(stateLabels, state)));
+  if (unavailableNote) {
+    unavailableNote.hidden = Boolean(facets) && !contentUnavailable;
+    unavailableNote.textContent = contentUnavailable
+      ? 'Results for the selected content filters are unavailable. Reset the filters to browse all records.'
+      : 'Content filters are unavailable. Search and other filters are available.';
+  }
+  if (contentUnavailable) return () => false;
+  return selectedContent.size ? facets.matching(Object.fromEntries(selectedContent)) : null;
+}
+function resetContent() {
+  selectedContent.clear();
+  controls.forEach(function (control) { control.value = ''; });
+}
+function rememberContent(url) {
+  featureKeys.forEach(function (key) {
+    if (selectedContent.has(key)) url.searchParams.set('content-' + key, selectedContent.get(key));
+    else url.searchParams.delete('content-' + key);
+  });
+}
   if (!form || !q) return;
   if (window.location && window.location.search) {
     var params = new URLSearchParams(window.location.search);
@@ -3216,7 +3275,10 @@ function rememberContent(url) {
         return la.localeCompare(lb);
       }).forEach(function (r) { tbody.appendChild(r); });
     }
-    if (status) status.textContent = 'Showing ' + n + ' of ' + rows.length + ' compounds.';
+    if (status) {
+      status.hidden = contentUnavailable;
+      status.textContent = 'Showing ' + n + ' of ' + rows.length + ' compounds.';
+    }
   }
   q.addEventListener('input', update);
   controls.forEach(function (select) { select.addEventListener('change', update); });
@@ -3227,7 +3289,7 @@ function rememberContent(url) {
   form.addEventListener('submit', function (e) { e.preventDefault(); update(); });
   form.addEventListener('reset', function (e) {
     e.preventDefault();
-    controls.forEach(function (control) { control.value = ''; });
+    resetContent();
     q.value = ''; claim.value = ''; bgc.checked = false; occ.checked = false;
     if (sortEl) sortEl.value = 'label-asc';
     update();
