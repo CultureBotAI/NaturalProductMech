@@ -73,6 +73,8 @@ COVERAGE_FIELDS = [
 ]
 
 sys.path.insert(0, str(REPO_ROOT / "src"))
+from naturalproductmech.catalogue_sections import record_vector, template_context  # noqa: E402
+from naturalproductmech.claw_facets.facets import verify  # noqa: E402
 from naturalproductmech.grading import CAUSAL_BASES  # noqa: E402
 from naturalproductmech.graph_components import read_natural_product  # noqa: E402
 from naturalproductmech.site_diagram import reviewed_diagram  # noqa: E402
@@ -225,7 +227,7 @@ def build_record(path: Path, doc: dict[str, Any]) -> dict[str, Any]:
                  for e in g.get("edges") or []]
         graphs.append({**g, "edges": edges, "diagram": reviewed_diagram(doc["identifier"], g)})
 
-    return {
+    view = {
         "label": doc.get("label", ""),
         "identifier": doc["identifier"],
         "slug": slug_of(path),
@@ -264,6 +266,8 @@ def build_record(path: Path, doc: dict[str, Any]) -> dict[str, Any]:
         "n_occurrences": len(occurrences),
         "n_clusters": len(clusters),
     }
+    view["content_vector"] = record_vector(view)
+    return view
 
 
 def join_text_map(artifact: dict[str, Any], hrefs: dict[str, str]) -> dict[str, Any]:
@@ -313,9 +317,12 @@ def corpus_digest(records: list[tuple[Path, dict[str, Any]]]) -> str:
 
 
 def build(out_dir: Path) -> tuple[int, int]:
+    facet_assets = TEMPLATES_DIR.parent / "claw_facets"
+    verify(facet_assets)
     env = Environment(loader=FileSystemLoader(str(TEMPLATES_DIR)),
                       autoescape=select_autoescape(["html"]),
                       trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True)
+    env.globals.update(template_context())
     records = load_records()
     digest = corpus_digest(records)
     gen_on = retrieved_on()
@@ -353,6 +360,8 @@ def build(out_dir: Path) -> tuple[int, int]:
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True)
     shutil.copyfile(TEMPLATES_DIR / "style.css", out_dir / "style.css")
+    for asset in ("record-facets.css", "record-facets.js"):
+        shutil.copyfile(facet_assets / asset, out_dir / asset)
     if (TEMPLATES_DIR / "theme-toggle.js").exists():
         shutil.copyfile(TEMPLATES_DIR / "theme-toggle.js", out_dir / "theme-toggle.js")
 

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ pathway.title }} — NaturalProductMech{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ root }}record-facets.css">{% endblock %}
 {% block wrapclass %} wide{% endblock %}
 {% block content %}
 <h1>{{ pathway.title }}</h1>
@@ -39,14 +40,17 @@ filed under this pathway. {{ pathway.blurb }}</p>
       <div class="browse-controls">
         <button type="reset">Reset</button>
       </div>
+      {% set listed = pathway.records %}
+      {% include "content_controls.html" %}
     </form>
   </aside>
   <div class="results-main">
+    {{ content.legend() | safe }}
     <p id="pathway-status" class="sub" role="status" aria-live="polite"></p>
     <div class="scroll"><table>
     <tr><th>Compound</th><th>Identity</th><th>Producers</th><th>Occurrences</th><th>Gene clusters</th></tr>
     {% for record in pathway.records %}
-    <tr class="pathway-row"
+    <tr class="pathway-row" data-content-vector="{{ record.content_vector }}"
         data-search="{{ record.label }} {{ record.identifier }} {{ (record.synonyms or [])|join(' ') }}"
         data-label="{{ record.label | lower }}"
         data-id="{{ record.identifier }}"
@@ -54,7 +58,7 @@ filed under this pathway. {{ pathway.blurb }}</p>
         data-producers="{{ (record.causal | default(0)) + (record.weak | default(0)) }}"
         data-occ="{{ record.n_occurrences | default(0) }}"
         data-bgc="{{ record.n_clusters | default(0) }}">
-      <td><a href="{{ record.slug }}.html">{{ record.label }}</a></td>
+      <td><a href="{{ record.slug }}.html">{{ record.label }}</a><div>{{ content.strip(record.content_vector) | safe }}</div></td>
       <td class="mono">{{ record.identifier }}</td>
       <td>{% if record.causal %}<span class="tag causal">{{ record.causal }} causal</span>
           {% endif %}{% if record.weak %}<span class="tag weak">{{ record.weak }} asserted</span>{% endif %}</td>
@@ -65,9 +69,11 @@ filed under this pathway. {{ pathway.blurb }}</p>
     </table></div>
   </div>
 </div>
+<script src="{{ root }}record-facets.js"></script>
 <script>
 (function () {
   var form = document.getElementById('pathway-filter');
+  {% include "content_filters.js" %}
   var q = document.getElementById('pathway-q');
   var claim = document.getElementById('pathway-claim');
   var bgc = document.getElementById('pathway-bgc');
@@ -86,6 +92,7 @@ filed under this pathway. {{ pathway.blurb }}</p>
     if (sortEl && params.get('sort')) sortEl.value = params.get('sort');
   }
   function update() {
+    var matches = matchContent();
     var term = q.value.trim().toLowerCase();
     var c = claim.value;
     var needBgc = bgc.checked;
@@ -94,6 +101,7 @@ filed under this pathway. {{ pathway.blurb }}</p>
     var n = 0;
     if (window.history && window.history.replaceState) {
       var u = new URL(window.location.href);
+      rememberContent(u);
       if (q.value.trim()) u.searchParams.set('q', q.value.trim());
       else u.searchParams.delete('q');
       if (c) u.searchParams.set('claim', c);
@@ -107,7 +115,7 @@ filed under this pathway. {{ pathway.blurb }}</p>
       window.history.replaceState(null, '', u);
     }
     rows.forEach(function (r) {
-      var ok = (r.dataset.search || '').toLowerCase().indexOf(term) !== -1;
+      var ok = (!matches || matches(r.dataset.contentVector)) && (r.dataset.search || '').toLowerCase().indexOf(term) !== -1;
       if (ok && c === 'causal' && +(r.dataset.causal || 0) < 1) ok = false;
       if (ok && c === 'producer' && +(r.dataset.producers || 0) < 1) ok = false;
       if (ok && needBgc && +(r.dataset.bgc || 0) < 1) ok = false;
@@ -131,6 +139,7 @@ filed under this pathway. {{ pathway.blurb }}</p>
     if (status) status.textContent = 'Showing ' + n + ' of ' + rows.length + ' compounds.';
   }
   q.addEventListener('input', update);
+  controls.forEach(function (select) { select.addEventListener('change', update); });
   claim.addEventListener('change', update);
   bgc.addEventListener('change', update);
   occ.addEventListener('change', update);
@@ -138,6 +147,7 @@ filed under this pathway. {{ pathway.blurb }}</p>
   form.addEventListener('submit', function (e) { e.preventDefault(); update(); });
   form.addEventListener('reset', function (e) {
     e.preventDefault();
+    controls.forEach(function (control) { control.value = ''; });
     q.value = ''; claim.value = ''; bgc.checked = false; occ.checked = false;
     if (sortEl) sortEl.value = 'label-asc';
     update();
