@@ -56,14 +56,14 @@ filed under this pathway. </p>
           <option value="id-asc">Identifier (A–Z)</option>
         </select>
       </div>
-      <div class="browse-controls">
-        <button type="reset">Reset</button>
-      </div>
 <details id="content-filters" hidden>
   <summary>Record content</summary>
   <fieldset class="mech-content-filters"><legend>Record content</legend><label><span>Cross-references</span><select data-content-filter="xrefs" name="content-xrefs"><option value="">Any</option><option value="present">Recorded (70)</option><option value="missing">Not recorded (34)</option></select></label><label><span>Identifier grounding note</span><select data-content-filter="grounding" name="content-grounding"><option value="">Any</option><option value="present">Recorded (74)</option><option value="missing">Not recorded (30)</option></select></label><label><span>Open questions</span><select data-content-filter="questions" name="content-questions"><option value="">Any</option><option value="present">Recorded (19)</option><option value="missing">Not recorded (85)</option></select></label></fieldset>
 </details>
 <p id="content-unavailable" role="status" hidden></p>
+      <div class="browse-controls">
+        <button type="reset">Reset</button>
+      </div>
     </form>
   </aside>
   <div class="results-main">
@@ -1630,7 +1630,7 @@ function matchContent() {
   if (unavailableNote) {
     unavailableNote.hidden = Boolean(facets) && !contentUnavailable;
     unavailableNote.textContent = contentUnavailable
-      ? 'Results for the selected content filters are unavailable. Reset the filters to browse all records.'
+      ? 'Results for the selected content filters are unavailable. Reload to retry or reset the filters to browse all records.'
       : 'Content filters are unavailable. Search and other filters are available.';
   }
   if (contentUnavailable) return () => false;

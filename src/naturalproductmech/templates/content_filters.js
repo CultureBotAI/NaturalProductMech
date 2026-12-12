@@ -71,7 +71,7 @@ function matchContent() {
   if (unavailableNote) {
     unavailableNote.hidden = Boolean(facets) && !contentUnavailable;
     unavailableNote.textContent = contentUnavailable
-      ? 'Results for the selected content filters are unavailable. Reset the filters to browse all records.'
+      ? 'Results for the selected content filters are unavailable. Reload to retry or reset the filters to browse all records.'
       : 'Content filters are unavailable. Search and other filters are available.';
   }
   if (contentUnavailable) return () => false;

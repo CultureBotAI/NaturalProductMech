@@ -116,6 +116,9 @@ def browser_test(url, values):
             actual = page.locator("tr[data-content-vector]:visible td:first-child a").evaluate_all(
                 "links => links.map(a=>a.getAttribute('href'))")
             assert {f"{group}/{dest}" for dest in actual} == scoped
+            page.locator('#pathway-filter [name="content-questions"]').focus()
+            page.keyboard.press("Tab")
+            expect(page.locator("#pathway-filter [type=reset]")).to_be_focused()
             assert not errors, errors
             page.close()
         group = min({path.split("/")[0] for path in values},
@@ -159,6 +162,17 @@ def browser_test(url, values):
                 if fault == "invalid vector":
                     invalid = failed.locator(rows_selector).filter(has_text="Content assessment unavailable")
                     expect(invalid).to_have_count(1)
+                if fault == "missing script":
+                    failed.goto(signed)
+                    expect(note).to_be_visible()
+                    failed.unroute("**/record-facets.js")
+                    failed.reload()
+                    expect(note).to_be_hidden()
+                    expect(failed.locator('[name="content-xrefs"]')).to_have_value("present")
+                    shown = failed.locator(rows_selector + ":visible")
+                    expected = sum(fields[0] for path, fields in values.items()
+                                   if address == url or path.startswith(group + "/"))
+                    expect(shown).to_have_count(expected)
                 assert not errors, errors
                 failed.close()
         offline = browser.new_page(java_script_enabled=False)
