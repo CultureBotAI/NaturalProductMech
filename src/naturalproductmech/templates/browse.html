@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Browse — NaturalProductMech{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ root }}record-facets.css">{% endblock %}
 {% block wrapclass %} wide{% endblock %}
 {% block content %}
 <h1>Browse</h1>
@@ -46,12 +47,15 @@
           <option value="id-asc">Identifier (A–Z)</option>
         </select>
       </div>
+      {% set listed = pathways | map(attribute='records') | sum(start=[]) %}
+      {% include "content_controls.html" %}
       <div class="browse-controls">
         <button type="reset">Reset</button>
       </div>
     </form>
   </aside>
   <div class="results-main">
+    {{ content.legend() | safe }}
     <p id="browse-status" role="status" aria-live="polite"></p>
     <p id="browse-empty" hidden>No compounds match. Try another term or reset the search.</p>
     {% for pathway in pathways %}
@@ -59,7 +63,7 @@
     <h2>{{ pathway.title }} <span class="tag">{{ pathway.count }}</span></h2>
     <ul class="records">
     {% for record in pathway.records %}
-      <li data-search="{{ record.label }} {{ record.search_identifiers|join(' ') }} {{ record.synonyms|join(' ') }} {{ pathway.title }}"
+      <li data-content-vector="{{ record.content_vector }}" data-search="{{ record.label }} {{ record.search_identifiers|join(' ') }} {{ record.synonyms|join(' ') }} {{ pathway.title }}"
           data-label="{{ record.label | lower }}"
           data-id="{{ record.identifier }}"
           data-pathway="{{ pathway.slug }}"
@@ -68,13 +72,14 @@
           data-occurrences="{{ record.n_occurrences | default(0) }}"
           data-clusters="{{ record.n_clusters | default(0) }}"
           data-targets="{{ record.targets|length if record.targets is defined else 0 }}"
-          data-bioactivity="{{ record.bioactivity_total | default(0) }}"><a href="{{ pathway.slug }}/{{ record.slug }}.html">{{ record.label }}</a>{% if record.duplicate_label %} <span class="mono">{{ record.identifier }}</span>{% endif %}</li>
+          data-bioactivity="{{ record.bioactivity_total | default(0) }}"><a href="{{ pathway.slug }}/{{ record.slug }}.html">{{ record.label }}</a>{% if record.duplicate_label %} <span class="mono">{{ record.identifier }}</span>{% endif %} {{ content.strip(record.content_vector) | safe }}</li>
     {% endfor %}
     </ul>
     </section>
     {% endfor %}
   </div>
 </div>
+<script src="{{ root }}record-facets.js"></script>
 <script>
 (function () {
   'use strict';
@@ -90,6 +95,7 @@
   var fSort = document.getElementById('facet-sort');
   var groups = Array.from(document.querySelectorAll('.browse-group'));
   var rows = Array.from(document.querySelectorAll('li[data-search]'));
+  {% include "content_filters.js" %}
   if (typeof window !== 'undefined' && window.location && window.location.search) {
     var params = new URLSearchParams(window.location.search);
     var qParam = params.get('q');
@@ -102,6 +108,7 @@
     if (fSort && params.get('sort')) fSort.value = params.get('sort');
   }
   function filter() {
+    var matches = matchContent();
     var term = query.value.trim().toLowerCase();
     var pw = fPathway ? fPathway.value : '';
     var claim = fClaim ? fClaim.value : '';
@@ -112,6 +119,7 @@
     var count = 0;
     if (typeof window !== 'undefined' && window.history && window.history.replaceState && window.location) {
       var url = new URL(window.location.href);
+      rememberContent(url);
       if (query.value.trim()) url.searchParams.set('q', query.value.trim());
       else url.searchParams.delete('q');
       if (pw) url.searchParams.set('pathway', pw);
@@ -129,7 +137,7 @@
       window.history.replaceState(null, '', url);
     }
     rows.forEach(function (row) {
-      var ok = row.dataset.search.toLowerCase().includes(term);
+      var ok = (!matches || matches(row.dataset.contentVector)) && row.dataset.search.toLowerCase().includes(term);
       if (ok && pw && row.dataset.pathway !== pw) ok = false;
       if (ok && claim === 'causal' && +(row.dataset.causal || 0) < 1) ok = false;
       if (ok && claim === 'producer' && +(row.dataset.producers || 0) < 1) ok = false;
@@ -161,15 +169,18 @@
       group.hidden = !groupRows.some(function (row) { return !row.hidden; });
     });
     status.textContent = count + ' of ' + rows.length + ' compounds match';
-    empty.hidden = count !== 0;
+    status.hidden = contentUnavailable;
+    empty.hidden = contentUnavailable || count !== 0;
   }
   query.addEventListener('input', filter);
+  controls.forEach(function (select) { select.addEventListener('change', filter); });
   [fPathway, fClaim, fBgc, fTarget, fBio, fSort].forEach(function (el) {
     if (el) el.addEventListener('change', filter);
   });
   form.addEventListener('submit', function (event) { event.preventDefault(); filter(); });
   form.addEventListener('reset', function (event) {
     event.preventDefault();
+    resetContent();
     query.value = '';
     if (fPathway) fPathway.value = '';
     if (fClaim) fClaim.value = '';

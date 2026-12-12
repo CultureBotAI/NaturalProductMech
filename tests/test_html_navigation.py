@@ -4,6 +4,7 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+from naturalproductmech.catalogue_sections import template_context
 from scripts.render_pages import build_record
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,6 +22,7 @@ class Elements(HTMLParser):
 def test_browse_keeps_searchable_identifiers_synonyms_and_all_links():
     env = Environment(loader=FileSystemLoader(ROOT / "src/naturalproductmech/templates"),
                       autoescape=select_autoescape(["html"]))
+    env.globals.update(template_context())
     record = build_record(ROOT / "data/natural_products/alkaloids/example.yaml", {
         "identifier": "CHEBI:42", "label": '<script>alert("x")</script>',
         "synonyms": [{"value": "Rare alias"}], "np_pathway": "ALKALOIDS"})
@@ -35,6 +37,7 @@ def test_browse_keeps_searchable_identifiers_synonyms_and_all_links():
     assert any(attrs.get("href") == "alkaloids/example.html" for _, attrs in parsed.elements)
     assert any(tag == "input" and attrs.get("id") == "browse-query" for tag, attrs in parsed.elements)
     assert any(attrs.get("role") == "status" for _, attrs in parsed.elements)
+    assert search["data-content-vector"] == "---"
 
 
 def test_chemical_map_has_one_main_and_source_records_link_to_yaml():
