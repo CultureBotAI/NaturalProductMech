@@ -101,9 +101,10 @@
       {{ quality.stereoisomer_pair_count - quality.zero_distance_stereoisomer_pairs|length }}
       have nonzero model distance.
 {% if quality.zero_distance_stereoisomer_pairs %}
-      The remaining
-      {{ quality.zero_distance_stereoisomer_pairs|length }} sit at distance zero
-      and therefore on one point: a Morgan fingerprint encodes tetrahedral
+      The remaining {{ 'pair has' if quality.zero_distance_stereoisomer_pairs|length == 1 else 'pairs have' }}
+      zero fingerprint distance. The map draws each record at its saved UMAP
+      position. Nearby markers can overlap at the default desktop zoom.
+      A Morgan fingerprint encodes tetrahedral
       chirality through its atom invariants and does not encode sulfoxide
       stereochemistry, so sulfoxide epimers hash identically at every radius.
       Those records are distinct and correct — their InChIKeys differ — and it
