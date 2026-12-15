@@ -46,12 +46,18 @@ def test_tree_keeps_source_memberships_identifiers_and_safe_labels(tmp_path):
         tree=render_pages.alkaloid_tree(rows), root="../../"))
     html = output.read_text()
     assert "</script> & label" not in html
-    first, second = json.loads(TreePage(html).payload)["records"]
+    page = TreePage(html)
+    snapshot = json.loads(page.payload)
+    first, second = snapshot["records"]
     assert first == {"id": "EX:1", "label": "</script> & label",
                      "url": render_pages.SITE_BASE + "alkaloids/space%20%231.html",
                      "group": "Alkaloids", "categories": ["Class B", "Class A"]}
     assert second["id"] == "EX:2"
     assert second["categories"] == ["No assigned superclass"]
+    assert second["group"] == snapshot["unassigned_group"]
+    assert snapshot["superclass_count"] == 2
+    assert "../other.html" in page.hrefs
+    assert "../space%20%231.html" not in page.hrefs
     assert render_pages.alkaloid_tree([])["records"] == []
 
 
@@ -60,7 +66,8 @@ def test_published_tree_agrees_with_every_alkaloid_and_links_to_its_page():
     tree = TreePage((category / "tree/index.html").read_text())
     assert "../index.html" in tree.hrefs
     assert "tree/index.html" in TreePage((category / "index.html").read_text()).hrefs
-    rows = json.loads(tree.payload)["records"]
+    snapshot = json.loads(tree.payload)
+    rows = snapshot["records"]
     sources = {}
     for path in render_pages.CORPUS_DIR.rglob("*.yaml"):
         doc = yaml.load(path.read_bytes(), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
@@ -69,9 +76,18 @@ def test_published_tree_agrees_with_every_alkaloid_and_links_to_its_page():
             sources[doc["identifier"]] = (path.with_suffix(".html").name, set(superclasses))
     assert len(rows) == len(sources)
     assert {row["id"] for row in rows} == sources.keys()
+    assert snapshot["superclass_count"] == len({name for _, names in sources.values() for name in names})
+    unassigned_links = set()
     for row in rows:
         filename, superclasses = sources[row["id"]]
+        if superclasses:
+            assert row["group"] == "Alkaloids"
+        else:
+            assert row["group"] == snapshot["unassigned_group"]
+            unassigned_links.add("../" + urlparse(row["url"]).path.rsplit("/", 1)[-1])
         assert set(row["categories"]) == (superclasses or {"No assigned superclass"})
         assert row["url"].startswith(render_pages.SITE_BASE + "alkaloids/")
         assert unquote(urlparse(row["url"]).path.rsplit("/", 1)[-1]) == filename
         assert (category / filename).is_file()
+    assert {href for href in tree.hrefs if href.startswith("../") and href.count("/") == 1} == {
+        "../index.html", *unassigned_links}

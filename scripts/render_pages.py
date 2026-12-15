@@ -110,17 +110,21 @@ def slug_of(path: Path) -> str:
 def alkaloid_tree(records: list[dict[str, Any]]) -> dict[str, Any]:
     """Group filed alkaloids by all of their recorded NPClassifier superclasses."""
     rows = []
+    named_superclasses = set()
+    unassigned_group = "No assigned superclass"
     for record in records:
         superclasses = (record["classification"] or {}).get("superclass_results") or []
         categories = list(dict.fromkeys(value for value in superclasses if value))
+        named_superclasses.update(categories)
         rows.append({
             "id": record["identifier"],
             "label": record["label"] or record["identifier"],
-            "group": PATHWAY_TITLES["ALKALOIDS"],
-            "categories": categories or ["No assigned superclass"],
+            "group": PATHWAY_TITLES["ALKALOIDS"] if categories else unassigned_group,
+            "categories": categories or [unassigned_group],
             "url": f"{SITE_BASE}alkaloids/{quote(record['slug'], safe='')}.html",
         })
-    return {"title": "Alkaloid records", "records": rows}
+    return {"title": "Alkaloids with superclass assignments", "records": rows,
+            "superclass_count": len(named_superclasses), "unassigned_group": unassigned_group}
 
 
 def measurement(item: dict[str, Any]) -> str:
