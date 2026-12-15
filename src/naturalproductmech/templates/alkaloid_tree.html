@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Alkaloids by superclass — NaturalProductMech{% endblock %}
+{% block description %}Explore alkaloid records by their NPClassifier superclass assignments.{% endblock %}
+{% block head %}
+<!-- Shared Mech tree viewer, stylesheet and portable adapter:
+https://github.com/CultureBotAI/ProteinTraitsMech/tree/de4606513f61a36be7dfaface6181e8daf6db8d9/.claude/skills/mech-tree/assets
+{% include "mech_tree/LICENSE-CODE" %}
+-->
+<style>{% include "mech_tree/mech-tree.css" %}</style>
+{% endblock %}
+{% block wrapclass %} wide{% endblock %}
+{% block content %}
+<p class="sub"><a href="../index.html">All alkaloid records</a></p>
+<h1>Alkaloids by superclass</h1>
+<p>Explore {{ tree.records|length }} alkaloids by their NPClassifier assignments. Compounds assigned to several superclasses appear in each. Open the full record for its annotations and links to other Mechs.</p>
+<div id="mech-tree"></div>
+<noscript><p><a href="../index.html">Browse the alkaloid list</a> without JavaScript.</p></noscript>
+<script type="application/json" id="mech-tree-data">{{ tree|tojson }}</script>
+<script>{% include "mech_tree/mech-tree.js" %}</script>
+<script>{% include "mech_tree/portable-adapter.js" %}</script>
+<script>
+  const snapshot = JSON.parse(document.getElementById("mech-tree-data").textContent);
+  if (location.protocol === "http:" || location.protocol === "https:") {
+    for (const record of snapshot.records) {
+      const filename = new URL(record.url).pathname.split("/").pop();
+      record.url = new URL("../" + filename, location.href).href;
+    }
+  }
+  MechTree.mount(document.getElementById("mech-tree"), createPortableTree(snapshot));
+</script>
+{% endblock %}

@@ -1,0 +1,77 @@
+"""Alkaloid tree classification, escaping and published record destinations."""
+import json
+from html.parser import HTMLParser
+from urllib.parse import unquote, urlparse
+
+import yaml
+from jinja2 import Environment, FileSystemLoader, select_autoescape
+
+from scripts import render_pages
+
+
+class TreePage(HTMLParser):
+    def __init__(self, html):
+        super().__init__()
+        self.data_script = False
+        self.payload = ""
+        self.hrefs = []
+        self.feed(html)
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "script":
+            self.data_script = attrs.get("id") == "mech-tree-data"
+        if tag == "a":
+            self.hrefs.append(attrs["href"])
+
+    def handle_endtag(self, tag):
+        if tag == "script":
+            self.data_script = False
+
+    def handle_data(self, data):
+        if self.data_script:
+            self.payload += data
+
+
+def test_tree_keeps_source_memberships_identifiers_and_safe_labels(tmp_path):
+    rows = [{"identifier": "EX:1", "label": "</script> & label", "slug": "space #1",
+             "classification": {"superclass_results": ["Class B", "Class A", "Class B"],
+                                "class_results": ["Different rank"]}},
+            {"identifier": "EX:2", "label": "</script> & label", "slug": "other",
+             "classification": None}]
+    env = Environment(loader=FileSystemLoader(render_pages.TEMPLATES_DIR),
+                      autoescape=select_autoescape(["html"]))
+    output = tmp_path / "index.html"
+    output.write_text(env.get_template("alkaloid_tree.html").render(
+        tree=render_pages.alkaloid_tree(rows), root="../../"))
+    html = output.read_text()
+    assert "</script> & label" not in html
+    first, second = json.loads(TreePage(html).payload)["records"]
+    assert first == {"id": "EX:1", "label": "</script> & label",
+                     "url": render_pages.SITE_BASE + "alkaloids/space%20%231.html",
+                     "group": "Alkaloids", "categories": ["Class B", "Class A"]}
+    assert second["id"] == "EX:2"
+    assert second["categories"] == ["No assigned superclass"]
+    assert render_pages.alkaloid_tree([])["records"] == []
+
+
+def test_published_tree_agrees_with_every_alkaloid_and_links_to_its_page():
+    category = render_pages.PAGES_DIR / "alkaloids"
+    tree = TreePage((category / "tree/index.html").read_text())
+    assert "../index.html" in tree.hrefs
+    assert "tree/index.html" in TreePage((category / "index.html").read_text()).hrefs
+    rows = json.loads(tree.payload)["records"]
+    sources = {}
+    for path in render_pages.CORPUS_DIR.rglob("*.yaml"):
+        doc = yaml.load(path.read_bytes(), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+        if doc.get("np_pathway") == "ALKALOIDS":
+            superclasses = (doc.get("np_classification") or {}).get("superclass_results") or []
+            sources[doc["identifier"]] = (path.with_suffix(".html").name, set(superclasses))
+    assert len(rows) == len(sources)
+    assert {row["id"] for row in rows} == sources.keys()
+    for row in rows:
+        filename, superclasses = sources[row["id"]]
+        assert set(row["categories"]) == (superclasses or {"No assigned superclass"})
+        assert row["url"].startswith(render_pages.SITE_BASE + "alkaloids/")
+        assert unquote(urlparse(row["url"]).path.rsplit("/", 1)[-1]) == filename
+        assert (category / filename).is_file()

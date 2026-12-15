@@ -107,6 +107,22 @@ def slug_of(path: Path) -> str:
     return path.stem
 
 
+def alkaloid_tree(records: list[dict[str, Any]]) -> dict[str, Any]:
+    """Group filed alkaloids by all of their recorded NPClassifier superclasses."""
+    rows = []
+    for record in records:
+        superclasses = (record["classification"] or {}).get("superclass_results") or []
+        categories = list(dict.fromkeys(value for value in superclasses if value))
+        rows.append({
+            "id": record["identifier"],
+            "label": record["label"] or record["identifier"],
+            "group": PATHWAY_TITLES["ALKALOIDS"],
+            "categories": categories or ["No assigned superclass"],
+            "url": f"{SITE_BASE}alkaloids/{quote(record['slug'], safe='')}.html",
+        })
+    return {"title": "Alkaloid records", "records": rows}
+
+
 def measurement(item: dict[str, Any]) -> str:
     value, units = item.get("measurement_value"), item.get("measurement_units")
     kind = item.get("measurement_type") or ""
@@ -453,6 +469,12 @@ def build(out_dir: Path) -> tuple[int, int]:
             ),
             encoding="utf-8",
         )
+        if pathway["key"] == "ALKALOIDS":
+            tree_dir = directory / "tree"
+            tree_dir.mkdir()
+            (tree_dir / "index.html").write_text(env.get_template("alkaloid_tree.html").render(
+                root="../../", tree=alkaloid_tree(pathway["records"]), build_provenance=provenance,
+            ), encoding="utf-8")
         for record in pathway["records"]:
             (directory / f"{record['slug']}.html").write_text(
                 record_template.render(root="../", r=record, build_provenance=provenance), encoding="utf-8")
