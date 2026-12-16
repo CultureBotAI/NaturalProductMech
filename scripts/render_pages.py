@@ -107,6 +107,26 @@ def slug_of(path: Path) -> str:
     return path.stem
 
 
+def alkaloid_tree(records: list[dict[str, Any]]) -> dict[str, Any]:
+    """Group filed alkaloids by all of their recorded NPClassifier superclasses."""
+    rows = []
+    named_superclasses = set()
+    unassigned_group = "No assigned superclass"
+    for record in records:
+        superclasses = (record["classification"] or {}).get("superclass_results") or []
+        categories = list(dict.fromkeys(value for value in superclasses if value))
+        named_superclasses.update(categories)
+        rows.append({
+            "id": record["identifier"],
+            "label": record["label"] or record["identifier"],
+            "group": PATHWAY_TITLES["ALKALOIDS"] if categories else unassigned_group,
+            "categories": categories or [unassigned_group],
+            "url": f"{SITE_BASE}alkaloids/{quote(record['slug'], safe='')}.html",
+        })
+    return {"title": "Alkaloids with superclass assignments", "records": rows,
+            "superclass_count": len(named_superclasses), "unassigned_group": unassigned_group}
+
+
 def measurement(item: dict[str, Any]) -> str:
     value, units = item.get("measurement_value"), item.get("measurement_units")
     kind = item.get("measurement_type") or ""
@@ -453,6 +473,12 @@ def build(out_dir: Path) -> tuple[int, int]:
             ),
             encoding="utf-8",
         )
+        if pathway["key"] == "ALKALOIDS":
+            tree_dir = directory / "tree"
+            tree_dir.mkdir()
+            (tree_dir / "index.html").write_text(env.get_template("alkaloid_tree.html").render(
+                root="../../", tree=alkaloid_tree(pathway["records"]), build_provenance=provenance,
+            ), encoding="utf-8")
         for record in pathway["records"]:
             (directory / f"{record['slug']}.html").write_text(
                 record_template.render(root="../", r=record, build_provenance=provenance), encoding="utf-8")
