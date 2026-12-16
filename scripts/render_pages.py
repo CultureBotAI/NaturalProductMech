@@ -383,10 +383,11 @@ def build(out_dir: Path) -> tuple[int, int]:
     for pathway in pathways:
         for record in pathway["records"]:
             assignments = (record["classification"] or {}).get("superclass_results") or []
+            categories = list(dict.fromkeys(value for value in assignments if value))
             tree_records.append({
                 "id": record["identifier"], "label": record["label"] or record["identifier"],
                 "group": pathway["title"],
-                "categories": list(dict.fromkeys(value for value in assignments if value)) or ["No superclass assigned"],
+                "categories": categories or ["No superclass assigned"],
                 "url": f"{pathway['slug']}/{quote(record['slug'], safe='')}.html",
             })
     (out_dir / "product-tree.html").write_text(env.get_template("product_tree.html").render(
