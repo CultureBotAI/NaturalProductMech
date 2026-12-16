@@ -10,8 +10,9 @@ from scripts import render_pages
 
 
 class TreePage(HTMLParser):
-    def __init__(self, html):
+    def __init__(self, html, script_id="mech-tree-data"):
         super().__init__()
+        self.script_id = script_id
         self.data_script = False
         self.payload = ""
         self.hrefs = []
@@ -20,7 +21,7 @@ class TreePage(HTMLParser):
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
         if tag == "script":
-            self.data_script = attrs.get("id") == "mech-tree-data"
+            self.data_script = attrs.get("id") == self.script_id
         if tag == "a":
             self.hrefs.append(attrs["href"])
 
@@ -91,3 +92,21 @@ def test_published_tree_agrees_with_every_alkaloid_and_links_to_its_page():
         assert (category / filename).is_file()
     assert {href for href in tree.hrefs if href.startswith("../") and href.count("/") == 1} == {
         "../index.html", *unassigned_links}
+
+
+def test_full_tree_matches_every_native_classification_and_file():
+    pages = render_pages.PAGES_DIR
+    tree = TreePage((pages / "product-tree.html").read_text(), "product-tree-data")
+    rows = json.loads(tree.payload)["records"]
+    indexed = {row["id"]: row for row in rows}
+    assert len(indexed) == len(rows)
+    for path in render_pages.CORPUS_DIR.rglob("*.yaml"):
+        record = yaml.load(path.read_bytes(), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+        row = indexed.pop(record["identifier"])
+        filing = record.get("np_pathway", "UNCLASSIFIED")
+        assert row["group"] == render_pages.PATHWAY_TITLES[filing]
+        names = (record.get("np_classification") or {}).get("superclass_results") or []
+        assert set(row["categories"]) == (set(names) or {"No superclass assigned"})
+        assert unquote(row["url"]) == f"{filing.lower()}/{path.stem}.html"
+        assert (pages / unquote(row["url"])).is_file()
+    assert not indexed

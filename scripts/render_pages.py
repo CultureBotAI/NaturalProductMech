@@ -379,6 +379,20 @@ def build(out_dir: Path) -> tuple[int, int]:
     if out_dir.exists():
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True)
+    tree_records = []
+    for pathway in pathways:
+        for record in pathway["records"]:
+            assignments = (record["classification"] or {}).get("superclass_results") or []
+            tree_records.append({
+                "id": record["identifier"], "label": record["label"] or record["identifier"],
+                "group": pathway["title"],
+                "categories": list(dict.fromkeys(value for value in assignments if value)) or ["No superclass assigned"],
+                "url": f"{pathway['slug']}/{quote(record['slug'], safe='')}.html",
+            })
+    (out_dir / "product-tree.html").write_text(env.get_template("product_tree.html").render(
+        root="", tree={"title": "Natural products", "records": tree_records}, public_base=SITE_BASE,
+        has_alkaloids=bool(by_pathway.get("ALKALOIDS")), build_provenance=provenance,
+    ), encoding="utf-8")
     shutil.copyfile(TEMPLATES_DIR / "style.css", out_dir / "style.css")
     for asset in ("record-facets.css", "record-facets.js"):
         shutil.copyfile(facet_assets / asset, out_dir / asset)
