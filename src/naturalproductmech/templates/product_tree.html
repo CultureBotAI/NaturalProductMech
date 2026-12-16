@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Natural product tree — NaturalProductMech{% endblock %}
+{% block description %}Browse all natural products by filing pathway and NPClassifier superclass.{% endblock %}
+{% block head %}
+<!-- Shared viewer pinned to ProteinTraitsMech 9352c9602571c3e74a8eecfc0b5a45dbd8f11bc5.
+{% include "mech_tree/LICENSE-CODE" %} -->
+<style>{% include "mech_tree/mech-tree.css" %}</style>
+{% endblock %}
+{% block wrapclass %} wide{% endblock %}
+{% block content %}
+<h1>Natural product tree</h1>
+<p>Browse {{ tree.records|length }} records by filing pathway and NPClassifier superclass.
+Compounds can belong to several superclasses. “No superclass assigned” collects records without an assignment.</p>
+<p><a href="browse.html">Browse all records</a>{% if has_alkaloids %} · <a href="alkaloids/tree/index.html">Alkaloids by superclass</a>{% endif %}</p>
+<div id="product-tree"></div>
+<noscript><p>The interactive tree requires JavaScript. <a href="index.html">Browse the static pathway lists</a>.</p></noscript>
+<p id="file-note" hidden>Full record links in this downloaded tree open the published NaturalProductMech site.</p>
+<script type="application/json" id="product-tree-data">{{ tree|tojson }}</script>
+<script>{% include "mech_tree/mech-tree.js" %}</script>
+<script>{% include "mech_tree/portable-adapter.js" %}</script>
+<script>
+  const tree = JSON.parse(document.getElementById("product-tree-data").textContent);
+  if (location.protocol === "file:") {
+    document.getElementById("file-note").hidden = false;
+    for (const record of tree.records) record.url = new URL(record.url, {{ public_base|tojson }}).href;
+  }
+  const adapter = createPortableTree(tree);
+  adapter.relationshipsNote = "Open the full record for its annotations and linked entries.";
+  MechTree.mount(document.getElementById("product-tree"), adapter);
+</script>
+{% endblock %}

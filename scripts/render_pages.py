@@ -194,6 +194,7 @@ def related_link(link: dict[str, Any], structure: dict[str, Any]) -> dict[str, A
 
 
 def build_record(path: Path, doc: dict[str, Any]) -> dict[str, Any]:
+    filing = doc.get("np_pathway") or "UNCLASSIFIED"
     producers = []
     for p in doc.get("producer_organisms") or []:
         producers.append({**p, "causal": p.get("evidence_basis") in CAUSAL_BASES,
@@ -260,7 +261,7 @@ def build_record(path: Path, doc: dict[str, Any]) -> dict[str, Any]:
         "bioactivity_summary": doc.get("bioactivity_summary") or [],
         "structure": doc.get("chemical_structure") or {},
         "xrefs": doc.get("xrefs") or [],
-        "pathway_title": PATHWAY_TITLES.get(doc.get("np_pathway", ""), doc.get("np_pathway", "")),
+        "pathway_title": PATHWAY_TITLES.get(filing, filing),
         "classification": doc.get("np_classification"),
         "bgc_class": doc.get("bgc_class") or [],
         "producers": producers,
@@ -353,7 +354,7 @@ def build(out_dir: Path) -> tuple[int, int]:
 
     for path, doc in records:
         built = build_record(path, doc)
-        by_pathway.setdefault(doc.get("np_pathway", "UNCLASSIFIED"), []).append(built)
+        by_pathway.setdefault(doc.get("np_pathway") or "UNCLASSIFIED", []).append(built)
         for field in COVERAGE_FIELDS:
             if doc.get(field):
                 coverage[field] += 1
@@ -379,6 +380,22 @@ def build(out_dir: Path) -> tuple[int, int]:
     if out_dir.exists():
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True)
+    tree_records = []
+    for pathway in pathways:
+        for record in pathway["records"]:
+            assignments = (record["classification"] or {}).get("superclass_results") or []
+            categories = list(dict.fromkeys(value for value in assignments if value))
+            tree_records.append({
+                "id": record["identifier"], "label": record["label"] or record["identifier"],
+                "group": pathway["title"],
+                "categories": categories or ["No superclass assigned"],
+                "url": f"{pathway['slug']}/{quote(record['slug'], safe='')}.html",
+            })
+    (out_dir / "product-tree.html").write_text(env.get_template("product_tree.html").render(
+        root="", tree={"title": "Natural products", "records": tree_records},
+        public_base=SITE_BASE.rstrip("/") + "/",
+        has_alkaloids=bool(by_pathway.get("ALKALOIDS")), build_provenance=provenance,
+    ), encoding="utf-8")
     shutil.copyfile(TEMPLATES_DIR / "style.css", out_dir / "style.css")
     for asset in ("record-facets.css", "record-facets.js"):
         shutil.copyfile(facet_assets / asset, out_dir / asset)

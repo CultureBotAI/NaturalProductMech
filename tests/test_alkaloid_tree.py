@@ -1,7 +1,7 @@
 """Alkaloid tree classification, escaping and published record destinations."""
 import json
 from html.parser import HTMLParser
-from urllib.parse import unquote, urlparse
+from urllib.parse import quote, unquote, urlparse
 
 import yaml
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -10,8 +10,9 @@ from scripts import render_pages
 
 
 class TreePage(HTMLParser):
-    def __init__(self, html):
+    def __init__(self, html, script_id="mech-tree-data"):
         super().__init__()
+        self.script_id = script_id
         self.data_script = False
         self.payload = ""
         self.hrefs = []
@@ -20,7 +21,7 @@ class TreePage(HTMLParser):
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
         if tag == "script":
-            self.data_script = attrs.get("id") == "mech-tree-data"
+            self.data_script = attrs.get("id") == self.script_id
         if tag == "a":
             self.hrefs.append(attrs["href"])
 
@@ -91,3 +92,40 @@ def test_published_tree_agrees_with_every_alkaloid_and_links_to_its_page():
         assert (category / filename).is_file()
     assert {href for href in tree.hrefs if href.startswith("../") and href.count("/") == 1} == {
         "../index.html", *unassigned_links}
+
+
+def test_full_tree_matches_every_native_classification_and_file():
+    pages = render_pages.PAGES_DIR
+    tree = TreePage((pages / "product-tree.html").read_text(encoding="utf-8"), "product-tree-data")
+    rows = json.loads(tree.payload)["records"]
+    indexed = {row["id"]: row for row in rows}
+    assert len(indexed) == len(rows)
+    for path in render_pages.CORPUS_DIR.rglob("*.yaml"):
+        record = yaml.load(path.read_bytes(), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+        row = indexed.pop(record["identifier"])
+        filing = record.get("np_pathway") or "UNCLASSIFIED"
+        assert row["label"] == (record.get("label") or record["identifier"])
+        assert row["group"] == render_pages.PATHWAY_TITLES[filing]
+        names = (record.get("np_classification") or {}).get("superclass_results") or []
+        assigned = list(dict.fromkeys(name for name in names if name))
+        assert row["categories"] == (assigned or ["No superclass assigned"])
+        assert row["url"] == f"{filing.lower()}/{quote(path.stem, safe='')}.html"
+        assert (pages / filing.lower() / f"{path.stem}.html").is_file()
+    assert not indexed
+
+
+def test_full_tree_preserves_reserved_filenames_and_missing_classifications(
+    tmp_path, monkeypatch, minimal_record,
+):
+    doc = {**minimal_record, "label": "", "np_pathway": None, "np_classification": None}
+    source = tmp_path / "data" / "natural_products" / "unclassified" / "space #?%.yaml"
+    monkeypatch.setattr(render_pages, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(render_pages, "load_records", lambda: [(source, doc)])
+    monkeypatch.setattr(render_pages, "load_chemical_map", lambda ids: None)
+    pages = tmp_path / "pages"
+    assert render_pages.build(pages) == (1, 1)
+    tree = TreePage((pages / "product-tree.html").read_text(encoding="utf-8"), "product-tree-data")
+    [row] = json.loads(tree.payload)["records"]
+    assert row == {"id": doc["identifier"], "label": doc["identifier"], "group": "Unclassified",
+                   "categories": ["No superclass assigned"], "url": "unclassified/space%20%23%3F%25.html"}
+    assert (pages / "unclassified" / "space #?%.html").is_file()
