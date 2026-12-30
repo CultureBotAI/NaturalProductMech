@@ -619,7 +619,7 @@ checks:
     was kept separate from biosynthetic causality.
   target_ids:
   - CHEBI:29472
-  command: PYTHONDONTWRITEBYTECODE=1 /Users/marcin/Documents/VIMSS/ontology/KG-Hub/KG-Microbe/culturebotai-claw/.venv/bin/kg-microbe-sources
+  command: PYTHONDONTWRITEBYTECODE=1 $HOME/Documents/VIMSS/ontology/KG-Hub/KG-Microbe/culturebotai-claw/.venv/bin/kg-microbe-sources
     imodulondb --timeout 25 summarize --organism p_aeruginosa --dataset precise364
     --k 85 --limit 100
   exit_code: 0
@@ -638,7 +638,7 @@ checks:
     conclusion.
   target_ids:
   - CHEBI:29472
-  command: /Users/marcin/Documents/VIMSS/ontology/KG-Hub/KG-Microbe/culturebotai-claw/.venv/bin/kg-microbe-sources
+  command: $HOME/Documents/VIMSS/ontology/KG-Hub/KG-Microbe/culturebotai-claw/.venv/bin/kg-microbe-sources
     imodulondb --timeout 25 search --organism p_aeruginosa --dataset precise411 --query
     pqs
   exit_code: 2
