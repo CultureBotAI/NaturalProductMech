@@ -1,4 +1,8 @@
-"""Reuse queue QC only for the original push of the exact tested main range."""
+"""Reuse queue QC only for a push of the exact main range that the queue tested.
+
+A direct push of the same commit on the same base also reuses that result. The
+event does not say who moved main, but nothing untested is skipped.
+"""
 
 import json
 import os
@@ -41,6 +45,7 @@ def queue_run():
             and run["event"] == "merge_group"
             and run["repository"]["full_name"] == run["head_repository"]["full_name"] == repo
             and run["head_sha"] == sha
+            and type(run["run_attempt"]) is int
             and run["run_attempt"] == 1
             and run["status"] == "completed"
             and run["conclusion"] == "success"

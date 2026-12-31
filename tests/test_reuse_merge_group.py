@@ -67,7 +67,8 @@ def test_only_verified_run_is_linked(push, tmp_path):
 @pytest.mark.parametrize("change", [
     {"event": "push"}, {"event": "pull_request"}, {"event": "workflow_dispatch"}, {"event": "schedule"},
     {"head_sha": OTHER}, {"status": "in_progress"}, {"conclusion": "failure"},
-    {"conclusion": "cancelled"}, {"run_attempt": 2}, {"id": "42\nreused=true"}, {"id": 0},
+    {"conclusion": "cancelled"}, {"run_attempt": 2}, {"run_attempt": True}, {"run_attempt": 1.0},
+    {"id": "42\nreused=true"}, {"id": 0},
     {"path": ".github/workflows/other.yaml", "name": "Build and test"},
     {"repository": {"full_name": "other/repo"}}, {"head_repository": {"full_name": "other/repo"}},
     {"head_branch": BRANCH.replace(BASE, OTHER)}, {"head_branch": BRANCH.replace("main/", "other/")},
