@@ -193,6 +193,9 @@ def related_link(link: dict[str, Any], structure: dict[str, Any]) -> dict[str, A
                 category = "unspecified"
             result["url"] = ("https://culturebotai.github.io/AntibioticMech/pages/"
                              f"{quote(category, safe='')}/{quote(slug, safe='')}.html")
+    elif link.get("corpus") == "PathwayMech" and link.get("identifier"):
+        page = quote(link["identifier"].replace(":", "_"), safe="")
+        result["url"] = f"https://culturebotai.github.io/PathwayMech/pages/records/{page}.html"
     return result
 
 

@@ -127,3 +127,16 @@ def test_all_record_grounding_notes_are_retained_in_the_view():
             assert 'Grounding review:' in render('record.html', r=built)
             count += 1
     assert count > 0
+
+
+@pytest.mark.parametrize(("slug", "identifier", "page"), [
+    ("polyketides/linearmycin-a", "MIBiG:BGC0002072", "MIBiG_BGC0002072"),
+    ("polyketides/linearmycin-b", "MIBiG:BGC0002072", "MIBiG_BGC0002072"),
+    ("unclassified/linearmycin-c", "MIBiG:BGC0002072", "MIBiG_BGC0002072"),
+    ("amino_acids_and_peptides/ectoine", "MetaCyc:P101-PWY", "MetaCyc_P101-PWY"),
+])
+def test_pathway_record_links(slug, identifier, page):
+    path = site.CORPUS_DIR / f"{slug}.yaml"
+    html = render("record.html", r=site.build_record(path, yaml.safe_load(path.read_text())))
+    url = f"https://culturebotai.github.io/PathwayMech/pages/records/{page}.html"
+    assert f'href="{url}">{identifier}</a>' in html
