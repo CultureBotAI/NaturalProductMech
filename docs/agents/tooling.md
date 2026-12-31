@@ -23,7 +23,7 @@ just review-queue      # the same, exhaustive, for `curate-yaml-record`
 just new-history       # scaffold a curation-history record (needs a claw checkout)
 
 just chemical-map      # recompute the structure map (needs the chemical-map extra)
-just embed             # text-embed the corpus locally, then `just embed-map`
+just embed             # retired, prints the migration instructions and exits
 ```
 
 ## The id<->label gate
@@ -37,9 +37,20 @@ and why — NCBITaxon above all — is in `conf/id_label_targets.yaml`.
 
 Two maps, and they answer different questions. `just chemical-map` is
 structure only — chiral Morgan fingerprints and Tanimoto distance — so
-proximity means *chemically similar*. `just embed` is a TEXT embedding of what
-each record says, so proximity means *described similarly*: same pathway,
-producer or activity. Neither substitutes for the other, and the pages say so.
+proximity means *chemically similar*. The historical corpus map groups
+records with similar descriptions of pathways, producers or activities.
+`just render` continues to display its committed coordinates.
+
+`just embed`, `embed-dry`, `embed-canary`, `embed-map` and the two legacy
+Python scripts now exit without generating vectors or coordinates. For new
+text maps, follow the shared locked pipeline in claw's
+`src/kg_microbe_governance/artifacts/embedding-runtime/README.md`.
+Use a checkout that provides the NaturalProductMech input adapter, the
+`conf/embedding-runtime` lock and `scripts/embedding_pipeline.py`. This
+checkout lacks those prerequisites. In a provisioned checkout, inspect a
+small input first and run the pipeline's `embed` and `project` steps with
+`uv run --locked --project conf/embedding-runtime`. Keep the historical
+artifacts separate.
 
 ## Claw-vendored artifacts
 

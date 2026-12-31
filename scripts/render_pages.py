@@ -452,8 +452,7 @@ def build(out_dir: Path) -> tuple[int, int]:
         root=SITE_BASE, build_provenance=provenance), encoding="utf-8")
 
     # The corpus map, when its JSON has been built. Committed and small, so the
-    # site renders it whenever it is there and skips it otherwise — a checkout
-    # where `just embed-map` has never run gets no half-drawn page.
+    # site renders the historical coordinates only when the artifact is present.
     corpus_map_path = REPO_ROOT / "data" / "embeddings" / "corpus_map.json"
     if corpus_map_path.exists():
         corpus_map = json.loads(corpus_map_path.read_text(encoding="utf-8"))
