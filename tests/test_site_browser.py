@@ -9,7 +9,7 @@ from html import unescape
 
 import pytest
 
-from tests.test_website_audit import REPO_ROOT, site
+from tests.test_website_audit import REPO_ROOT, render, site
 
 
 def probe(tmp_path, page, script, setup=""):
@@ -66,3 +66,38 @@ def test_structure_map_match_counts(tmp_path):
     """)
     assert counts == ["0 matching compounds; 0 shown.", "1 matching compound; 1 shown.",
                       "2 matching compounds; 2 shown."]
+
+
+@pytest.mark.parametrize("success", [False, True])
+def test_sequence_search_waits_for_data(tmp_path, success):
+    page = render("sequence_map.html", seq_map={})
+    result = probe(tmp_path, page, """
+        const input = document.getElementById("seq-search");
+        const status = document.getElementById("seq-status");
+        const disabled = () => input.matches(":disabled");
+        const waiting = disabled();
+        resolveMap();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        const loaded = status.textContent;
+        input.value = "absent";
+        input.dispatchEvent(new Event("input"));
+        return {waiting, disabled: disabled(), loaded, searched: status.textContent};
+    """, setup=f"""
+        history.replaceState = () => {{}};
+        let resolveMap;
+        window.fetch = () => new Promise(resolve => {{
+          resolveMap = () => resolve({{
+            ok: {str(success).lower()}, status: 503,
+            json: async () => ({{proteins: [{{id: "P1", records: [], x: 0, y: 0}}]}})
+          }});
+        }});
+    """)
+    if success:
+        assert result["loaded"] == "Showing 1 of 1 proteins."
+        assert result["searched"] == "Showing 0 of 1 proteins."
+        assert not result["disabled"]
+    else:
+        assert "HTTP 503" in result["loaded"]
+        assert result["searched"] == result["loaded"]
+        assert result["disabled"]
+    assert result["waiting"]

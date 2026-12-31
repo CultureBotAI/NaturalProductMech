@@ -24,7 +24,7 @@
 
   <div class="page-with-sidebar">
     <aside class="facet-sidebar" aria-label="Sequence map filters">
-      <div class="map-controls facet-form">
+      <fieldset id="seq-filters" class="map-controls facet-form" disabled>
         <label>
           Search proteins or compounds
           <input id="seq-search" type="search" autocomplete="off"
@@ -64,7 +64,7 @@
           </select>
         </label>
         <button id="seq-reset" type="button">Reset filters</button>
-      </div>
+      </fieldset>
       <div class="facet-group">
         <span class="facet-title">Legend (click to toggle)</span>
         <div id="seq-legend" class="map-legend" aria-label="Sequence map legend"></div>
@@ -110,6 +110,7 @@
   if (!root) return;
   const canvas = document.getElementById("seq-canvas");
   const ctx = canvas.getContext("2d");
+  const filters = document.getElementById("seq-filters");
   const searchInput = document.getElementById("seq-search");
   const colorSelect = document.getElementById("seq-color");
   const groupSelect = document.getElementById("seq-group");
@@ -305,6 +306,7 @@
   }
 
   function applyFilters() {
+    if (filters.disabled) return;
     const q = searchInput.value.trim().toLowerCase();
     const g = groupSelect.value;
     const r = roleSelect.value;
@@ -358,8 +360,9 @@
       const resp = await fetch(root.dataset.source);
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const data = await resp.json();
+      if (!Array.isArray(data.proteins)) throw new Error("Missing protein list");
       state.data = data;
-      state.proteins = (data.proteins || []).map((p) => ({
+      state.proteins = data.proteins.map((p) => ({
         ...p,
         _search: [
           p.id, p.label, p.organism, p.taxon_id, p.primary_group, p.primary_role_label,
@@ -411,9 +414,11 @@
       }
       rebuildColorMap();
       resizeCanvas();
+      filters.disabled = false;
       applyFilters();
       if (state.visible.length) selectProtein(state.visible[0]);
     } catch (err) {
+      filters.disabled = true;
       statusEl.textContent = `Sequence map could not be loaded: ${err.message}`;
       statusEl.classList.add("error");
     }
