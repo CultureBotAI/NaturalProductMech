@@ -140,3 +140,18 @@ def test_pathway_record_links(slug, identifier, page):
     html = render("record.html", r=site.build_record(path, yaml.safe_load(path.read_text())))
     url = f"https://culturebotai.github.io/PathwayMech/pages/records/{page}.html"
     assert f'href="{url}">{identifier}</a>' in html
+
+
+@pytest.mark.parametrize(("basis", "expected"), [
+    ("SAME_INCHIKEY", "same inchikey"),
+    ("SAME_MIBIG_PRODUCT: MIBiG:BGC0002072, linearmycin C. Taxon NCBITaxon:465541.",
+     "same mibig product: MIBiG:BGC0002072, linearmycin C. Taxon NCBITaxon:465541."),
+    ("SAME_TERMINAL_PRODUCT_INCHIKEY: CHEBI:58515 in ChEBI, gene_A.",
+     "same terminal product inchikey: CHEBI:58515 in ChEBI, gene_A."),
+    ("Free text: Keep_A <B>", "Free text: Keep_A &lt;B&gt;"),
+])
+def test_related_basis_text_preserves_the_note(basis, expected):
+    link = {"corpus": "PathwayMech", "identifier": "MIBiG:BGC0002072",
+            "relation": "BIOSYNTHESIZED_BY", "basis": basis}
+    html = render("record.html", r=record({"identifier": "CHEBI:1", "related_records": [link]}))
+    assert f"(biosynthesized by, {expected})" in html

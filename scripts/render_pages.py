@@ -29,6 +29,7 @@ import argparse
 import csv
 import filecmp
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -181,6 +182,10 @@ def antibiotic_routes() -> dict[str, list[dict[str, str]]]:
 
 def related_link(link: dict[str, Any], structure: dict[str, Any]) -> dict[str, Any]:
     result = dict(link)
+    token, separator, note = (link.get("basis") or "").partition(":")
+    if re.fullmatch(r"[A-Z]+(?:_[A-Z]+)+", token):
+        token = token.lower().replace("_", " ")
+    result["basis_label"] = token + separator + note
     if link.get("corpus") == "AntibioticMech":
         rows = [r for r in antibiotic_routes().get(link.get("identifier"), [])
                 if r["standard_inchi_key"] == structure.get("standard_inchi_key")
