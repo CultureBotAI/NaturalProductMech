@@ -210,7 +210,8 @@
       return;
     }
     const matches = state.visible.filter((record) => record.search.includes(query));
-    resultCount.textContent = `${matches.length} matching compounds; ${Math.min(matches.length, resultLimit)} shown.`;
+    const noun = matches.length === 1 ? "compound" : "compounds";
+    resultCount.textContent = `${matches.length} matching ${noun}; ${Math.min(matches.length, resultLimit)} shown.`;
     showMore.hidden = matches.length <= resultLimit;
     if (!matches.length) {
       const item = document.createElement("li");
