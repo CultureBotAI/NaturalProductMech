@@ -155,3 +155,30 @@ def test_related_basis_text_preserves_the_note(basis, expected):
             "relation": "BIOSYNTHESIZED_BY", "basis": basis}
     html = render("record.html", r=record({"identifier": "CHEBI:1", "related_records": [link]}))
     assert f"(biosynthesized by, {expected})" in html
+
+
+@pytest.mark.parametrize(("slug", "aid", "targets"), [
+    ("alkaloids/ergocryptine", 540253, ["NP_002256", "NP_005692", "NP_006316"]),
+    ("amino_acids_and_peptides/desferrioxamine-e", 492957, ["NP_417296", "NP_417297", "NP_417299"]),
+    ("alkaloids/biotin", 1671197, ["AAV41877", None]),
+])
+def test_bioactivity_distinguishes_ungrounded_from_missing_targets(slug, aid, targets):
+    path = site.CORPUS_DIR / f"{slug}.yaml"
+    built = site.build_record(path, yaml.safe_load(path.read_text()))
+    rows = [b for b in built["bioactivities"] if b["reference"] == f"pubchem.aid:{aid}"]
+    expected = [f"{t} (ungrounded)" if t else "Not recorded" for t in targets]
+    assert sorted(b["target"] for b in rows) == sorted(expected)
+    html = render("record.html", r=built)
+    for value in expected:
+        assert f'<td class="mono">{value}</td>' in html
+
+
+def test_bioactivity_keeps_grounded_target_and_original_notes():
+    note = ("Target accession 2HDS_A was left ungrounded because PubChem did not provide "
+            "a UniProtKB accession.")
+    evidence = [{"reference": "pubchem.aid:1", "notes": note}]
+    observations = [{"evidence": evidence}, {"evidence": evidence, "target_enzyme": "UniProtKB:P00519"}]
+    before = deepcopy(observations)
+    rows = record({"identifier": "CHEBI:1", "bioactivities": observations})["bioactivities"]
+    assert [row["target"] for row in rows] == ["2HDS_A (ungrounded)", "UniProtKB:P00519"]
+    assert observations == before

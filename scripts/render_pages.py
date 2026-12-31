@@ -204,6 +204,21 @@ def related_link(link: dict[str, Any], structure: dict[str, Any]) -> dict[str, A
     return result
 
 
+def bioactivity_target(observation: dict[str, Any]) -> str:
+    """Display the seeder's explicit PubChem fallback without asserting a database link."""
+    if observation.get("target_enzyme"):
+        return observation["target_enzyme"]
+    for evidence in observation.get("evidence") or []:
+        match = re.search(
+            r"\bTarget accession (\S+) was left ungrounded because "
+            r"PubChem did not provide a UniProtKB accession\.",
+            evidence.get("notes") or "",
+        )
+        if match:
+            return f"{match[1]} (ungrounded)"
+    return "Not recorded"
+
+
 def build_record(path: Path, doc: dict[str, Any]) -> dict[str, Any]:
     filing = doc.get("np_pathway") or "UNCLASSIFIED"
     producers = []
@@ -239,7 +254,7 @@ def build_record(path: Path, doc: dict[str, Any]) -> dict[str, Any]:
         result = "; ".join(part for part in (measured, b.get("call")) if part)
         bioactivities.append({"assay": b.get("assay", ""), "result": result,
                               "reference": first_reference(b), "source": b,
-                              "target": b.get("target_enzyme") or "Not recorded"})
+                              "target": bioactivity_target(b)})
     steps = []
     for s in doc.get("biosynthetic_pathway") or []:
         steps.append({
