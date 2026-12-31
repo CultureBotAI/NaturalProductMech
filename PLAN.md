@@ -526,8 +526,8 @@ scaffold for it.
 ## 8. Risks and decisions already taken
 
 - **Corpus size.** Phase A stays in the low thousands by construction. A
-  size budget goes in `conf/sources.yaml` and `just seed` refuses to exceed it
-  without an explicit flag, so widening scope is a recorded decision.
+  size budget in `conf/sources.yaml` makes widening scope a recorded decision.
+  `just seed` refuses to exceed the budget, even during a dry run.
 - **The InChIKey's known failures** (tautomers, organometallic cis/trans,
   relative stereochemistry) bite hardest on exactly this chemistry —
   macrocycles, glycosides, peptides. Same policy as AntibioticMech: a collision
