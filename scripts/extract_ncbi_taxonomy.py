@@ -179,9 +179,9 @@ def download(*, offline: bool) -> Path:
 def names_wanted() -> dict[str, set[str]]:
     """Organism names the adopted sources leave unresolved, by source.
 
-    Read from the cached upstream files rather than from the committed
-    inventories, so this extractor does not depend on the others having run —
-    the rows it needs to resolve are precisely the ones they dropped.
+    Prepare data/raw/bindingdb_targets.tsv and the cached ChEBI, LOTUS and
+    CyanoMetDB downloads first. Missing inputs leave their sources out of
+    the result.
     """
     wanted: dict[str, set[str]] = {}
 
