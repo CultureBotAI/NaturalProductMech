@@ -5,9 +5,10 @@ import os
 import re
 import shutil
 import subprocess
-from html import unescape
+from html import escape, unescape
 
 import pytest
+import yaml
 
 from tests.test_website_audit import REPO_ROOT, render, site
 
@@ -101,3 +102,28 @@ def test_sequence_search_waits_for_data(tmp_path, success):
         assert result["searched"] == result["loaded"]
         assert result["disabled"]
     assert result["waiting"]
+
+
+@pytest.mark.parametrize("width", [320, 390])
+@pytest.mark.parametrize("slug", ["dehydrohistidyltryptophanyldiketopiperazine", "anisomycin"])
+def test_linked_tags_fit_phone(tmp_path, slug, width):
+    path = site.CORPUS_DIR / f"alkaloids/{slug}.yaml"
+    doc = yaml.safe_load(path.read_text())
+    record = render("record.html", r=site.build_record(path, doc), root="")
+    frame = f'<iframe width="{width}" height="844" srcdoc="{escape(record)}"></iframe>'
+    info = probe(tmp_path, f"<!doctype html><html><head></head><body>{frame}</body></html>", """
+        const doc = document.querySelector("iframe").contentDocument;
+        await doc.fonts.ready;
+        const links = [...doc.querySelectorAll(".cross-mech-links a.tag")];
+        const accessible = links.every(link => {
+          link.focus();
+          return link.tabIndex === 0 && doc.activeElement === link && link.href &&
+                 link.scrollWidth <= link.clientWidth && link.innerText === link.textContent;
+        });
+        return {viewport: doc.documentElement.clientWidth, width: doc.documentElement.scrollWidth,
+                accessible, labels: links.map(link => link.textContent)};
+    """)
+    assert info["viewport"] == width
+    assert info["width"] <= width
+    assert info["accessible"]
+    assert f"AntibioticMech ({doc['label']}) ↗" in info["labels"]
