@@ -46,3 +46,14 @@ def test_agents_skills_symlink_exposes_claude_skills() -> None:
     review_text = review_skill.read_text(encoding="utf-8")
     assert "NaturalProductMech" in review_text
     assert "read-only" in review_text.lower()
+
+
+def test_agent_guide_keeps_protein_evidence_and_verification_in_view() -> None:
+    guide = AGENTS_MD.read_text(encoding="utf-8")
+    assert len(guide.splitlines()) < 200
+    skills = guide.split("## Skills\n", 1)[1].split("\n## ", 1)[0]
+    for name in ("add-proteins-to-graphs", "add-uniprot-protein-examples"):
+        assert f".claude/skills/{name}/SKILL.md" in MARKDOWN_LINK_RE.findall(skills)
+    rule = next((p for p in skills.split("\n\n") if "UniProtKB" in p), "")
+    for term in ("evidence", "verify", "accession", "causal_graphs", "causal_graph_refs"):
+        assert term in rule.lower()

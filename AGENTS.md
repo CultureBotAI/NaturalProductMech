@@ -126,6 +126,21 @@ without explicit authorization; `curate-yaml-record` edits a record only when
 explicitly asked, and the review skills never do. Before running record or
 category reviews, read [docs/record-reviews.md](docs/record-reviews.md).
 
+- `add-natural-product` requires proof of one new structure, an asserted biological origin and a reproducible input.
+- `review-open-issues` ranks the full queue. P0 covers errors that pass every gate, especially false
+  production claims and computed classes presented as assertions.
+- `source-queue` checks redistribution terms and the producer or occurrence scope of each candidate.
+- `curate-yaml-record` checks identity, stereochemistry, producer, BGC and activity evidence before validated edits.
+- `review-yaml-record` checks identity, sources, evidence placement, completeness and needed corrections.
+- `review-yaml-category` checks membership, lump or split decisions and systemic follow-up.
+
+Before grounding proteins, enzymes or complexes in `biosynthetic_pathway`, `molecular_targets`
+or `causal_graphs`, read [add-proteins-to-graphs](.claude/skills/add-proteins-to-graphs/SKILL.md).
+Use an exact `UniProtKB:<accession>` example only when the evidence supports that specific protein.
+Follow [add-uniprot-protein-examples](.claude/skills/add-uniprot-protein-examples/SKILL.md) to verify
+active accessions and groundings for `GENE`, `PROTEIN`, `ENZYME` and `PROTEIN_COMPLEX` in both
+inline `causal_graphs` and components referenced through `causal_graph_refs`.
+
 ## Adopting a data source
 
 Candidates live in `curation/source_queue.tsv`, ranked by the corpus gap they
