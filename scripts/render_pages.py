@@ -608,10 +608,10 @@ def sibling_links(doc: dict[str, Any], producers: list[dict[str, Any]],
     links = []
     inchi_key = (doc.get("chemical_structure") or {}).get("standard_inchi_key")
     if inchi_key:
-        links.append({"text": f"AntibioticMech ({label})",
+        links.append({"text": f"Search AntibioticMech ({label})",
                       "url": SIBLING_SEARCH["AntibioticMech"] + quote(inchi_key, safe="")})
     if identifier.startswith("CHEBI:"):
-        links.append({"text": f"MediaIngredientMech ({identifier})",
+        links.append({"text": f"Search MediaIngredientMech ({identifier})",
                       "url": SIBLING_SEARCH["MediaIngredientMech"] + quote(identifier, safe="")})
     taxa: dict[str, str] = {}
     for producer in producers:
@@ -624,7 +624,7 @@ def sibling_links(doc: dict[str, Any], producers: list[dict[str, Any]],
     accessions = dict.fromkeys(c["accession"] for c in clusters if c.get("accession"))
     for accession in list(accessions)[:3]:
         local = str(accession).split(":", 1)[-1]
-        links.append({"text": f"PathwayMech ({accession})",
+        links.append({"text": f"Search PathwayMech ({accession})",
                       "url": SIBLING_SEARCH["PathwayMech"] + quote(local, safe="")})
     return links
 

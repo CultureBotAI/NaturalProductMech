@@ -128,4 +128,4 @@ def test_linked_tags_fit_phone(tmp_path, slug, width):
     assert info["viewport"] == width
     assert info["width"] <= width
     assert info["accessible"]
-    assert f"AntibioticMech ({doc['label']}) ↗" in info["labels"]
+    assert f"Search AntibioticMech ({doc['label']}) ↗" in info["labels"]

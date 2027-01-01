@@ -759,3 +759,13 @@ def test_direct_sibling_requires_matching_version(monkeypatch, corpus, routes):
     for pin in ({}, {"source_version": ""}, {"source_version": "987654321abc"}):
         assert "url" not in site.related_link({**link, **pin}, structure)
     assert site.related_link({**link, "source_version": version[:12]}, structure)["url"]
+
+
+def test_sibling_search_actions_name_the_search(monkeypatch):
+    monkeypatch.setattr(site, "taxonmech_published_ids", lambda: {"NCBITaxon:562"})
+    links = site.sibling_links(
+        {"identifier": "CHEBI:42", "label": "sample", "chemical_structure": {"standard_inchi_key": "KEY"}},
+        [{"taxon_id": "NCBITaxon:562", "taxon_label": "E. coli"}], [{"accession": "mibig:BGC1"}])
+    assert [link["text"] for link in links] == [
+        "Search AntibioticMech (sample)", "Search MediaIngredientMech (CHEBI:42)",
+        "TaxonMech: E. coli (NCBITaxon:562)", "Search PathwayMech (mibig:BGC1)"]
