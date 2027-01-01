@@ -538,9 +538,12 @@ def pathway_routes() -> dict[str, list[dict[str, str]]]:
 
 def _pinned(rows: list[dict[str, str]], link: dict[str, Any], structure: dict[str, Any]) -> list:
     """Rows for this exact structure at the link's pinned sibling commit."""
+    version = link.get("source_version")
+    if not isinstance(version, str) or not version.strip():
+        return []
     return [r for r in rows
             if r["standard_inchi_key"] == structure.get("standard_inchi_key")
-            and r["corpus_commit"].startswith(link.get("source_version") or "")]
+            and r["corpus_commit"].lower().startswith(version.lower())]
 
 
 def related_link(link: dict[str, Any], structure: dict[str, Any]) -> dict[str, Any]:
@@ -551,6 +554,7 @@ def related_link(link: dict[str, Any], structure: dict[str, Any]) -> dict[str, A
     entry stays text.
     """
     result = dict(link)
+    result.pop("url", None)
     token, separator, note = (link.get("basis") or "").partition(":")
     if token in {"SAME_INCHIKEY", "SAME_MIBIG_PRODUCT", "SAME_TERMINAL_PRODUCT_INCHIKEY"}:
         token = token.lower().replace("_", " ")

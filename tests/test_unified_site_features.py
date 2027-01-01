@@ -745,3 +745,17 @@ def test_publication_root_404_recovers_from_any_depth():
     assert "#main-content" in links
     assert site.SITE_BASE + "browse.html" in links
     assert all(link.startswith(("https://", "#")) for link in links)
+
+
+@pytest.mark.parametrize("corpus,routes", [
+    ("PathwayMech", "pathway_routes"), ("AntibioticMech", "antibiotic_routes")])
+def test_direct_sibling_requires_matching_version(monkeypatch, corpus, routes):
+    version = "abcdef0123456789abcdef0123456789abcdef01"
+    row = {"standard_inchi_key": "KEY", "corpus_commit": version, "slug": "sample",
+           "antimicrobial_class": "ANTIMICROBIAL_UNSPECIFIED"}
+    monkeypatch.setattr(site, routes, lambda: {"sample": [row]})
+    link = {"identifier": "sample", "corpus": corpus}
+    structure = {"standard_inchi_key": "KEY"}
+    for pin in ({}, {"source_version": ""}, {"source_version": "987654321abc"}):
+        assert "url" not in site.related_link({**link, **pin}, structure)
+    assert site.related_link({**link, "source_version": version[:12]}, structure)["url"]
