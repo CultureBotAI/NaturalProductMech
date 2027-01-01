@@ -26,4 +26,7 @@ def test_extracted_target_reaches_the_visible_assay_cell(accession, expected, gr
     observation, = doc["bioactivities"]
     assert observation.get("target_enzyme") == grounded
     page = render("record.html", r=record(doc))
-    assert f'<td class="mono">{escape(expected)}</td>' in page
+    visible = escape(expected)
+    if grounded:
+        visible = f'<a href="https://www.uniprot.org/uniprotkb/P24666/entry">{visible}</a>'
+    assert f'<td class="mono">{visible}</td>' in page

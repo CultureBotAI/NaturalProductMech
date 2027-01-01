@@ -121,7 +121,7 @@ def test_full_tree_preserves_reserved_filenames_and_missing_classifications(
     source = tmp_path / "data" / "natural_products" / "unclassified" / "space #?%.yaml"
     monkeypatch.setattr(render_pages, "REPO_ROOT", tmp_path)
     monkeypatch.setattr(render_pages, "load_records", lambda: [(source, doc)])
-    monkeypatch.setattr(render_pages, "load_chemical_map", lambda ids: None)
+    monkeypatch.setattr(render_pages, "CHEMICAL_MAP_ARTIFACT", tmp_path / "absent.json")
     pages = tmp_path / "pages"
     assert render_pages.build(pages) == (1, 1)
     tree = TreePage((pages / "product-tree.html").read_text(encoding="utf-8"), "product-tree-data")
