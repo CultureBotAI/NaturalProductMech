@@ -769,3 +769,15 @@ def test_sibling_search_actions_name_the_search(monkeypatch):
     assert [link["text"] for link in links] == [
         "Search AntibioticMech (sample)", "Search MediaIngredientMech (CHEBI:42)",
         "TaxonMech: E. coli (NCBITaxon:562)", "Search PathwayMech (mibig:BGC1)"]
+
+
+@pytest.mark.parametrize("value", [
+    "https://bad host.example/ref", "https://example.org/bad\\path",
+    "ftp://example.org/reference", "url:ftp://example.org/file", "mailto:undeliverable",
+    "https:/example.org/ref", "https://example.org:bad/ref",
+])
+def test_refused_address_stays_text_in_identifiers_and_references(value):
+    assert site.curie_url(value) is None
+    rendered = str(site.reference_link(value))
+    assert hrefs(rendered) == []
+    assert html.unescape(rendered) == value

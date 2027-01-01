@@ -138,11 +138,12 @@ UNRESOLVABLE = frozenset({"antibioticmech", "cyanometdb", "naturalproductmech"})
 LOCAL_PREFIX = "naturalproductmech"
 CURIE = re.compile(r"[A-Za-z][A-Za-z0-9_.-]*:[^\s<>\"'`\\]+")
 _WEB = re.compile(r"(?i)https?://")
+_ADDRESS = re.compile(r"(?i)^(?:[a-z][a-z0-9+.-]*://|(?:https?|ftp|file|mailto|data|javascript|vbscript|url):|//)")
 
 
 def _web_url(value: str) -> str | None:
     """An http(s) URL with a host and no credentials, else None."""
-    if any(ord(char) < 32 or ord(char) == 127 for char in value):
+    if any(char.isspace() or ord(char) < 32 or ord(char) == 127 or char in r'\<>"' for char in value):
         return None
     try:
         parts = urlsplit(value)
@@ -165,7 +166,7 @@ def curie_url(value: object) -> str | None:
     part is one (`url:https://...`, as some references are written), is its
     own address.
     """
-    if not isinstance(value, str):
+    if not isinstance(value, str) or any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
         return None
     text = value.strip()
     if _WEB.match(text):
@@ -173,8 +174,10 @@ def curie_url(value: object) -> str | None:
     if not CURIE.fullmatch(text):
         return None
     prefix, local = text.split(":", 1)
-    if _WEB.match(local):
+    if _WEB.match(local) and (prefix.lower() == "url" or not _ADDRESS.match(text)):
         return _web_url(local)
+    if _ADDRESS.match(text) or _ADDRESS.match(local):
+        return None
     route = RESOLVERS.get(prefix)
     if route:
         shape, template = route
@@ -310,6 +313,8 @@ def reference_link(value: object) -> Markup:
     url = curie_url(text)
     if url:
         return Markup('<a href="{}">{}</a>').format(url, text)
+    if _ADDRESS.match(text.strip()):
+        return escape(text)
     return autolink(text)
 
 
