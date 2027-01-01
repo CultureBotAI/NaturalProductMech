@@ -1,0 +1,11 @@
+<script>
+const mapRecordRoutes = new Map(Object.entries({{ map_routes | default({}) | tojson }}));
+function mapRecordLink(identifier, label) {
+  const href = mapRecordRoutes.get(identifier);
+  if (!href) return document.createTextNode(label);
+  const anchor = document.createElement("a");
+  anchor.href = href;
+  anchor.textContent = label;
+  return anchor;
+}
+</script>

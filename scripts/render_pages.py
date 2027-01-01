@@ -1071,7 +1071,7 @@ def build(out_dir: Path) -> tuple[int, int]:
     if chemical_map is not None:
         (out_dir / "chemical-map.html").write_text(
             env.get_template("chemical_map.html").render(
-                root="", quality=chemical_map["quality"],
+                root="", quality=chemical_map["quality"], map_routes=href_by_identifier,
                 unplotted=omissions({r["identifier"] for r in chemical_map["records"]}),
                 model_version=chemical_map["model_version"],
                 total=len(records), **common),
@@ -1088,10 +1088,12 @@ def build(out_dir: Path) -> tuple[int, int]:
     sequence_map_path = REPO_ROOT / "data" / "embeddings" / "sequence_map.json"
     if sequence_map_path.exists():
         seq_map = json.loads(sequence_map_path.read_text(encoding="utf-8"))
+        sequence_ids = {r["id"] for p in seq_map["proteins"] for r in p["records"]}
         (out_dir / "sequence-map.html").write_text(
             env.get_template("sequence_map.html").render(
                 root="", seq_map=seq_map, total=len(records),
-                unplotted=omissions({r["id"] for p in seq_map["proteins"] for r in p["records"]}),
+                map_routes={key: href_by_identifier[key] for key in sequence_ids if key in href_by_identifier},
+                unplotted=omissions(sequence_ids),
                 **common
             ),
             encoding="utf-8",

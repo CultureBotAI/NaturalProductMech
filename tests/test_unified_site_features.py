@@ -733,7 +733,11 @@ def test_structure_and_sequence_maps_account_for_every_record(loaded):
         ("chemical-map.html", {r["identifier"] for r in structures["records"]}),
     ):
         missing = sorted(set(records) - ids)
-        coverage = between(page(rel), 'id="map-coverage"', "</section>")
+        rendered = page(rel)
+        route_data = re.search(r"const mapRecordRoutes = new Map\(Object.entries\((.*?)\)\);", rendered)
+        assert route_data
+        assert json.loads(route_data[1]) == {key: records[key] for key in ids if key in records}
+        coverage = between(rendered, 'id="map-coverage"', "</section>")
         assert f"{len(missing)} of {len(records)} published records omitted" in coverage
         assert hrefs(coverage) == [records[key] for key in missing]
         assert all(key in coverage for key in missing)

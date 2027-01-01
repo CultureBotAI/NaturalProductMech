@@ -143,19 +143,11 @@
     return closest;
   }
 
-  function link(path, text, className = "") {
-    const anchor = document.createElement("a");
-    anchor.href = path;
-    anchor.textContent = text;
-    if (className) anchor.className = className;
-    return anchor;
-  }
-
   function selectRecord(record, updateUrl = true) {
     state.selected = record;
     selection.replaceChildren();
     const heading = document.createElement("h2");
-    heading.append(link(record.path, record.label));
+    heading.append(mapRecordLink(record.identifier, record.label));
     const identity = document.createElement("p");
     identity.className = "meta";
     identity.textContent = record.identifier;
@@ -260,7 +252,7 @@
       const row = document.createElement("tr");
       const name = document.createElement("th");
       name.scope = "row";
-      name.append(link(record.path, record.label));
+      name.append(mapRecordLink(record.identifier, record.label));
       const cells = [record.identifier, record.np_pathway.replaceAll("_", " ").toLowerCase(),
         record.structure_input, String(record.fragment_count)].map((text, index) => {
         const cell = document.createElement("td");

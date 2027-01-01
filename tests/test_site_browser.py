@@ -129,3 +129,35 @@ def test_linked_tags_fit_phone(tmp_path, slug, width):
     assert info["width"] <= width
     assert info["accessible"]
     assert f"Search AntibioticMech ({doc['label']}) ↗" in info["labels"]
+
+
+@pytest.mark.parametrize("kind,prefix", [("chemical", "map"), ("sequence", "seq")])
+def test_map_table_uses_current_record_route(tmp_path, kind, prefix):
+    routes = {"known": "alkaloids/current.html"}
+    if kind == "chemical":
+        artifact = json.loads(site.CHEMICAL_MAP_ARTIFACT.read_text())
+        point = artifact["records"][0]
+        payload = {"records": [{**point, "identifier": key, "label": key, "path": "wrong.html"}
+                               for key in ("known", "retired")]}
+        shutil.copyfile(site.TEMPLATES_DIR / "chemical_map.js", tmp_path / "chemical-map.js")
+        page = render("chemical_map.html", quality=artifact["quality"], map_routes=routes)
+    else:
+        artifact = json.loads((REPO_ROOT / "data/embeddings/sequence_map.json").read_text())
+        protein = artifact["proteins"][0]
+        payload = {**artifact, "proteins": [{**protein, "records": [
+            {**protein["records"][0], "id": key, "label": key, "page": "wrong.html"}
+            for key in ("known", "retired")]}]}
+        page = render("sequence_map.html", seq_map=artifact, map_routes=routes)
+    setup = ("history.replaceState = () => {}; window.fetch = async path => ({ok:true, "
+             "json:async () => path.endsWith('chemical-search.json') ? {known:[], retired:[]} : "
+             + json.dumps(payload, ensure_ascii=True).replace("<", "\\u003c") + "});")
+    result = probe(tmp_path, page, f"""
+        const table = document.getElementById('{prefix}-table');
+        table.open = true;
+        table.dispatchEvent(new Event('toggle'));
+        const body = table.querySelector('tbody');
+        return [body.textContent.includes('retired'), [...body.querySelectorAll('a')]
+            .filter(a => ['known', 'retired'].includes(a.textContent))
+            .map(a => [a.textContent, a.getAttribute('href')])];
+    """, setup=setup)
+    assert result == [True, [["known", routes["known"]]]]
