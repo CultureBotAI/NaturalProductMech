@@ -44,8 +44,10 @@
     records: [],
     byId: new Map(),
     points: [],
-    filtered: [],
+    pathwayRows: [],
     visible: [],
+    tableRows: [],
+    plottedMatches: [],
     selected: null,
     hovered: null,
     bounds: null,
@@ -196,24 +198,38 @@
     draw();
   }
 
-  function updateResults() {
+  // Search narrows the table and the list of selectable points. Keep the
+  // whole selected pathway on the canvas for context.
+  function applySearch() {
+    resultLimit = 20;
     const query = search.value.trim().toLocaleLowerCase();
+    state.tableRows = query
+      ? state.pathwayRows.filter((record) => record.search.includes(query))
+      : state.pathwayRows;
+    state.plottedMatches = query ? state.tableRows.filter(hasPosition) : state.visible;
+    updateResults();
+    renderTable();
+  }
+
+  function updateResults() {
     results.replaceChildren();
     showMore.hidden = true;
     resultCount.textContent = "";
-    if (!query) {
+    if (!search.value.trim()) {
       const item = document.createElement("li");
       item.textContent = "Enter a name, synonym, or identifier.";
       results.append(item);
       return;
     }
-    const matches = state.visible.filter((record) => record.search.includes(query));
-    const noun = matches.length === 1 ? "compound" : "compounds";
-    resultCount.textContent = `${matches.length} matching ${noun}; ${Math.min(matches.length, resultLimit)} shown.`;
+    const matches = state.plottedMatches;
+    const total = state.tableRows.length;
+    const noun = total === 1 ? "compound" : "compounds";
+    resultCount.textContent = `${total} matching ${noun} in the table. ` +
+      `${matches.length} plotted (${Math.min(matches.length, resultLimit)} listed).`;
     showMore.hidden = matches.length <= resultLimit;
     if (!matches.length) {
       const item = document.createElement("li");
-      item.textContent = "No visible compounds match.";
+      item.textContent = total ? "See the table below for matches without coordinates." : "No compounds match.";
       results.append(item);
       return;
     }
@@ -231,29 +247,25 @@
   }
 
   function applyFilters() {
-    resultLimit = 20;
     const selectedClass = classFilter.value;
-    state.filtered = state.records.filter(
+    state.pathwayRows = state.records.filter(
       (record) => !selectedClass || record.np_pathway === selectedClass
     );
-    state.visible = state.filtered.filter(hasPosition);
+    state.visible = state.pathwayRows.filter(hasPosition);
     if (state.selected && !state.visible.includes(state.selected)) {
       state.selected = null;
       selection.innerHTML = "<h2>Select a compound</h2><p>The previous selection is hidden by the class filter.</p>";
     }
-    status.textContent = `Showing ${state.visible.length} of ${state.points.length} compounds.`;
+    status.textContent = `Showing ${state.visible.length} of ${state.points.length} plotted compounds.`;
     rebuildLegend();
-    updateResults();
-    renderTable();
+    applySearch();
     draw();
   }
 
-  // Include compounds without coordinates in the table under the pathway
-  // filter, each row linking its record. Built only while it is open.
   function renderTable() {
     if (!table || !table.open) return;
     const rows = document.createDocumentFragment();
-    state.filtered.forEach((record) => {
+    state.tableRows.forEach((record) => {
       const row = document.createElement("tr");
       const name = document.createElement("th");
       name.scope = "row";
@@ -271,7 +283,8 @@
     });
     document.getElementById("map-table-body").replaceChildren(rows);
     document.getElementById("map-table-count").textContent =
-      `${state.visible.length} of ${state.points.length} compounds, as filtered by pathway above.`;
+      `${state.tableRows.length} of ${state.records.length} table rows · ` +
+      `${state.plottedMatches.length} of ${state.points.length} plotted compounds`;
   }
 
   function showTooltip(event, record) {
@@ -341,9 +354,8 @@
   }
 
   search.addEventListener("input", () => {
-    resultLimit = 20;
     syncUrl();
-    updateResults();
+    applySearch();
   });
   showMore.addEventListener("click", () => { resultLimit += 20; updateResults(); });
   classFilter.addEventListener("change", () => {

@@ -51,7 +51,7 @@ def test_structure_map_match_counts(tmp_path):
     counts = probe(tmp_path, page, """
         const input = document.getElementById("map-search");
         const status = document.getElementById("map-status").textContent;
-        if (status !== "Showing 2 of 2 compounds.") return status;
+        if (status !== "Showing 2 of 2 plotted compounds.") return status;
         return ["missing", "first", "both"].map(query => {
           input.value = query;
           input.dispatchEvent(new Event("input"));
@@ -67,8 +67,70 @@ def test_structure_map_match_counts(tmp_path):
           json: async () => path.endsWith("chemical-search.json") ? {first: [], second: []} : {records}
         });
     """)
-    assert counts == ["0 matching compounds; 0 shown.", "1 matching compound; 1 shown.",
-                      "2 matching compounds; 2 shown."]
+    assert counts == ["0 matching compounds in the table. 0 plotted (0 listed).",
+                      "1 matching compound in the table. 1 plotted (1 listed).",
+                      "2 matching compounds in the table. 2 plotted (2 listed)."]
+
+
+def test_structure_search_filters_open_table_including_unplaced_rows(tmp_path):
+    artifact = json.loads(site.CHEMICAL_MAP_ARTIFACT.read_text())
+    page = render("chemical_map.html", quality=artifact["quality"])
+    shutil.copyfile(site.TEMPLATES_DIR / "chemical_map.js", tmp_path / "chemical-map.js")
+    result = probe(tmp_path, page, """
+        const table = document.getElementById("map-table");
+        const search = document.getElementById("map-search");
+        const pathway = document.getElementById("map-class");
+        function snapshot() {
+          return [[...table.querySelectorAll("tbody th")].map(th => th.textContent),
+                  document.getElementById("map-table-count").textContent,
+                  document.getElementById("map-search-count").textContent,
+                  document.querySelectorAll("#map-results button").length];
+        }
+        function type(value) {
+          search.value = value;
+          search.dispatchEvent(new Event("input"));
+          return snapshot();
+        }
+        table.open = true;
+        table.dispatchEvent(new Event("toggle"));
+        const initial = snapshot();
+        const partial = type("Tab");
+        const only = type("  TABLEONLY  ");
+        pathway.value = "TERPENOIDS";
+        pathway.dispatchEvent(new Event("change"));
+        const excluded = snapshot();
+        document.getElementById("map-reset").click();
+        const alias = type("shared");
+        const cleared = type("");
+        table.open = false;
+        type("alias-id");
+        table.open = true;
+        table.dispatchEvent(new Event("toggle"));
+        return {initial, partial, only, excluded, alias, cleared, reopened: snapshot()};
+    """, setup="""
+        history.replaceState = () => {};
+        const base = {np_pathway: "ALKALOIDS", synonyms: ["shared"], fragment_count: 1,
+                      structure_input: "SMILES"};
+        const records = [
+          {...base, identifier: "a", label: "Tablet", x: 0, y: 1},
+          {...base, identifier: "b", label: "Other", x: 1, y: 0, np_pathway: "TERPENOIDS", synonyms: []},
+          {...base, identifier: "c", label: "Tableonly", x: null, y: 1000}
+        ];
+        window.fetch = async path => ({ok: true, json: async () =>
+          path.endsWith("chemical-search.json") ? {c: ["alias-id"]} : {records}});
+    """)
+    unplaced = "Tableonly (no coordinates)"
+    assert result["only"] == [[unplaced], "1 of 3 table rows · 0 of 2 plotted compounds",
+                              "1 matching compound in the table. 0 plotted (0 listed).", 0]
+    assert result["initial"] == [["Tablet", "Other", unplaced],
+                                 "3 of 3 table rows · 2 of 2 plotted compounds", "", 0]
+    assert result["partial"] == [["Tablet", unplaced], "2 of 3 table rows · 1 of 2 plotted compounds",
+                                 "2 matching compounds in the table. 1 plotted (1 listed).", 1]
+    assert result["excluded"] == [[], "0 of 3 table rows · 0 of 2 plotted compounds",
+                                  "0 matching compounds in the table. 0 plotted (0 listed).", 0]
+    assert result["alias"] == result["partial"]
+    assert result["cleared"] == result["initial"]
+    assert result["reopened"] == result["only"]
 
 
 @pytest.mark.parametrize("success", [False, True])
@@ -98,8 +160,8 @@ def test_sequence_search_waits_for_data(tmp_path, success):
         }});
     """)
     if success:
-        assert result["loaded"] == "Showing 1 of 1 proteins."
-        assert result["searched"] == "Showing 0 of 1 proteins."
+        assert result["loaded"] == "Showing 1 of 1 plotted proteins."
+        assert result["searched"] == "Showing 0 of 1 plotted proteins."
         assert not result["disabled"]
     else:
         assert "HTTP 503" in result["loaded"]
@@ -181,11 +243,17 @@ def test_map_table_uses_current_record_route(tmp_path, kind, prefix):
             body.textContent.includes('retired') && body.textContent.includes('Owner without ID'),
             [...body.querySelectorAll('a')]
             .filter(a => ['known', 'retired'].includes(a.textContent))
-            .map(a => [a.textContent, a.getAttribute('href')])];
+            .map(a => [a.textContent, a.getAttribute('href')]),
+            document.getElementById('{prefix}-table-count').textContent,
+            document.getElementById('{prefix}-search-count').textContent];
     """, setup=setup)
     count = len(payload[key]) - 1
     assert result[0].startswith(f"Showing {count} of {count} ")
-    assert result[1:] == [len(payload[key]), True, [["known", routes["known"]]]]
+    assert result[1:4] == [len(payload[key]), True, [["known", routes["known"]]]]
+    if kind == "sequence":
+        assert result[4].startswith("1 of 1 plotted proteins")
+        assert result[5] == "1 matching plotted protein (1 listed)."
+
 
 def test_text_map_does_not_plot_partial_rows(tmp_path):
     data = {"points": [[0, 0, 0, "one", "First"], [1, 1, 0, "two", "Second"],
