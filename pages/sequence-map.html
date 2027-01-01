@@ -3234,10 +3234,11 @@ function mapRecordLink(identifier, label) {
       return true;
     });
     state.visible = state.filtered.filter(hasPosition);
-    statusEl.textContent = `Showing ${state.visible.length} of ${state.points.length} proteins.`;
+    statusEl.textContent = `Showing ${state.visible.length} of ${state.points.length} plotted proteins.`;
     rebuildLegend();
     resultsEl.replaceChildren();
-    countEl.textContent = `${state.visible.length} matching proteins (${Math.min(25, state.visible.length)} listed).`;
+    const noun = state.visible.length === 1 ? "protein" : "proteins";
+    countEl.textContent = `${state.visible.length} matching plotted ${noun} (${Math.min(25, state.visible.length)} listed).`;
     state.visible.slice(0, 25).forEach((p) => {
       const li = document.createElement("li");
       const btn = document.createElement("button");
@@ -3290,7 +3291,7 @@ function mapRecordLink(identifier, label) {
     });
     document.getElementById("seq-table-body").replaceChildren(rows);
     document.getElementById("seq-table-count").textContent =
-      `${state.visible.length} of ${state.points.length} proteins, as searched and filtered above.`;
+      `${state.visible.length} of ${state.points.length} plotted proteins, as searched and filtered above.`;
   }
   if (tableEl) tableEl.addEventListener("toggle", renderTable);
 
