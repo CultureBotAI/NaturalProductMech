@@ -7,7 +7,6 @@ The static graph supplements the record's evidence table.
 from __future__ import annotations
 
 import json
-import math
 import textwrap
 from collections import defaultdict, deque
 from hashlib import sha256
@@ -38,29 +37,93 @@ def reviewed_diagram(record_id: str, graph: dict):
     return None
 
 
-# Rectangles are in SVG units, including clearance for outlines and focus strokes.
-_Box = tuple[float, float, float, float]
+# Each predicate sits over a private horizontal run leaving its subject.
+# The next column's arrowheads occupy a separate strip, even at maximum fan-in.
+_BOX_WIDTH = 236
+_PADDING = 12
+_CHAR_WIDTH = 8
+_PORT_GAP = 34
+_HEADROOM = 20
+_TRACK_GAP = 14
 
 
-def _reserve_label(x: float, y: float, length: int, occupied: list[_Box]) -> float:
-    """Find the nearest free baseline at this edge's anchor, then reserve its full extent."""
-    left, right = x - length / 2 - 5, x + length / 2 + 5
-    # A 13px label extends farther above its baseline than below. Each obstacle
-    # spanning this x range rules out an interval of baselines, not just one point.
-    ascent, descent = 17, 8
-    blocked = sorted(
-        (top - descent, bottom + ascent) for x0, top, x1, bottom in occupied if left < x1 and x0 < right
-    )
-    above = below = y
-    for start, end in blocked:
-        if start < below < end:
-            below = end
-    for start, end in reversed(blocked):
-        if start < above < end:
-            above = start
-    baseline = above if y - above <= below - y else below
-    occupied.append((left, baseline - ascent, right, baseline + descent))
-    return baseline
+def _layout(pairs: list[tuple[str, str]], lengths: list[int], lines: dict[str, list[str]]):
+    """Allocate the ports and track space first, then route the arrows between them."""
+    outgoing, incoming = defaultdict(list), defaultdict(list)
+    for i, (a, b) in enumerate(pairs):
+        outgoing[a].append(i)
+        incoming[b].append(i)
+
+    nodes = list(lines)
+    levels = {}
+    seeds = [key for key in nodes if not incoming[key]]
+    for seed in seeds + nodes:
+        if seed in levels:
+            continue
+        levels[seed] = 0
+        queue = deque([seed])
+        while queue:
+            source = queue.popleft()
+            for i in outgoing[source]:
+                target = pairs[i][1]
+                if target not in levels:
+                    levels[target] = levels[source] + 1
+                    queue.append(target)
+
+    # Route every edge that cannot cross a single gap above the nodes.
+    # Separate tracks on both sides keep parallel paths from sharing a bend.
+    strips = defaultdict(int)
+    exits, entries = defaultdict(int), defaultdict(int)
+    bypass = {}
+    for i, (a, b) in enumerate(pairs):
+        start, end = levels[a], levels[b]
+        strips[start] = max(strips[start], lengths[i] + 32)
+        if end != start + 1:
+            exits[start] += _TRACK_GAP
+            entries[end] += _TRACK_GAP
+            bypass[i] = (exits[start], entries[end], (len(bypass) + 1) * _TRACK_GAP)
+
+    columns = []
+    width = 0
+    for level in range(max(levels.values()) + 1):
+        x = width + entries[level] + _HEADROOM + 24
+        columns.append(x)
+        width = x + _BOX_WIDTH + strips[level] + exits[level] + 24
+
+    top = 24 + len(bypass) * _TRACK_GAP
+    next_y = [top] * len(columns)
+    boxes = {}
+    starts, ends = {}, {}
+    for key in nodes:
+        level = levels[key]
+        degree = max(len(outgoing[key]), len(incoming[key]))
+        height = max(92, 40 + len(lines[key]) * 17, degree * _PORT_GAP + 20)
+        y = next_y[level]
+        boxes[key] = columns[level], y, height
+        next_y[level] += height + 32
+        for ports, indices in ((starts, outgoing[key]), (ends, incoming[key])):
+            first = y + (height - (len(indices) - 1) * _PORT_GAP) // 2
+            for offset, i in enumerate(indices):
+                ports[i] = first + offset * _PORT_GAP
+
+    routes = []
+    for i, (a, b) in enumerate(pairs):
+        sx, sy = boxes[a][0] + _BOX_WIDTH, starts[i]
+        tx, ty = boxes[b][0], ends[i]
+        run = strips[levels[a]]
+        right, left = sx + run, tx - _HEADROOM
+        if i in bypass:
+            out_track, in_track, rise = bypass[i]
+            right += out_track
+            left -= in_track
+            lane = top - rise
+            middle = f"L{right},{lane} L{left},{lane} L{left},{ty}"
+        else:
+            bend = (right + left) // 2
+            middle = f"C{bend},{sy} {bend},{ty} {left},{ty}"
+        path = f"M{sx},{sy} L{right},{sy} {middle} L{tx},{ty}"
+        routes.append((path, sx + run / 2, sy - 10))
+    return boxes, routes, width, max(next_y)
 
 
 def graph_svg(graph: dict, instance: str = "graph") -> Markup:
@@ -85,95 +148,20 @@ def graph_svg(graph: dict, instance: str = "graph") -> Markup:
         + sha256((str(instance) + json.dumps(graph, sort_keys=True, default=str)).encode()).hexdigest()[:16]
     )
     title = str(graph.get("title") or graph.get("graph_id") or "Mechanism graph")
-    children: dict[str, list[str]] = defaultdict(list)
-    indegree = dict.fromkeys(nodes, 0)
-    for edge in edges:
-        a, b = str(edge["subject"]), str(edge["object"])
-        children[a].append(b)
-        indegree[b] += 1
-    levels: dict[str, int] = {}
-    seeds = [n for n in nodes if not indegree[n]]
-    for seed in seeds + list(nodes):
-        if seed in levels:
-            continue
-        levels[seed] = 0
-        queue = deque([seed])
-        while queue:
-            source = queue.popleft()
-            for target in children[source]:
-                if target not in levels:
-                    levels[target] = levels[source] + 1
-                    queue.append(target)
-    lines = {key: textwrap.wrap(str(n.get("label") or key), 29) or [key] for key, n in nodes.items()}
-    box_h = max(76, 40 + max(map(len, lines.values())) * 17)
-    box_w, row_gap = 236, 90
+    pairs = [(str(edge["subject"]), str(edge["object"])) for edge in edges]
     predicates = [str(edge.get("predicate") or "related to") for edge in edges]
-    # Use the same advance for layout and SVG textLength, independent of the
-    # installed system font. Widen only gaps carrying long forward predicates.
     lengths = [7 * len(predicate) for predicate in predicates]
-    gaps = [180] * max(levels.values())
-    for edge, length in zip(edges, lengths, strict=True):
-        level = levels[str(edge["subject"])]
-        if levels[str(edge["object"])] == level + 1:
-            gaps[level] = max(gaps[level], length + 32)
-    columns = [60]
-    for gap in gaps:
-        columns.append(columns[-1] + box_w + gap)
-    rows: dict[int, int] = defaultdict(int)
-    positions = {}
-    for key in nodes:
-        level = levels[key]
-        positions[key] = (columns[level], 70 + rows[level] * (box_h + row_gap))
-        rows[level] += 1
-    width = max(x for x, _ in positions.values()) + box_w + 100
-    height = max(y for _, y in positions.values()) + box_h + 100
-    # The longest back-edge excursion gets space inside the viewBox.
-    height += len(edges) * 10
-    occupied = [(x - 2, y - 2, x + box_w + 2, y + box_h + 2) for x, y in positions.values()]
+    # Match the wrapping budget to the SVG advance even for wide glyphs.
+    inner_width = _BOX_WIDTH - 2 * _PADDING
+    lines = {
+        key: textwrap.wrap(str(node.get("label") or key), inner_width // _CHAR_WIDTH) or [key]
+        for key, node in nodes.items()
+    }
+    boxes, routes, width, height = _layout(pairs, lengths, lines)
     edge_markup = []
-    parallel: dict[tuple[str, str], int] = defaultdict(int)
-    for index, (edge, predicate, length) in enumerate(zip(edges, predicates, lengths, strict=True)):
-        a, b = str(edge["subject"]), str(edge["object"])
-        x1, y1 = positions[a]
-        x2, y2 = positions[b]
-        pair = (a, b)
-        offset = parallel[pair] * 22
-        parallel[pair] += 1
-        if x2 > x1:
-            sx, sy, tx, ty = x1 + box_w, y1 + box_h / 2, x2, y2 + box_h / 2
-            bend = (sx + tx) / 2
-            path = f"M{sx},{sy} C{bend},{sy - offset} {bend},{ty - offset} {tx},{ty}"
-            if sy == ty and levels[b] > levels[a] + 1:
-                # Take the gutter above the row instead of hiding a straight
-                # arrow and its predicate behind every intervening node.
-                lane = y1 - 14 - offset
-                path = (
-                    f"M{sx},{sy} C{sx + 90},{sy} {sx},{lane} {sx + 90},{lane} "
-                    f"H{tx - 90} C{tx},{lane} {tx - 90},{ty} {tx},{ty}"
-                )
-                lx, ly = bend, lane - 10
-            elif sy != ty and tx - sx >= 1.5 * length + 32:
-                # Anchor diagonals nearer their subject, at t=1/3 on the cubic,
-                # so two crossing arrows keep their labels on opposite arms.
-                lx = (8 * sx + 18 * bend + tx) / 27
-                ly = (20 * sy + 7 * ty - 18 * offset) / 27 - 10
-            else:
-                lx, ly = bend, (sy + ty) / 2 - 10 - offset * 0.75
-        elif x1 == x2 and a != b:
-            sx, sy, tx, ty = x1 + box_w, y1 + box_h / 2, x2 + box_w, y2 + box_h / 2
-            lane = sx + 65 + offset
-            path = f"M{sx},{sy} C{lane},{sy} {lane},{ty} {tx},{ty}"
-            lx, ly = lane, (sy + ty) / 2
-        elif a == b:
-            sx, sy = x1 + box_w - 30, y1
-            path = f"M{sx},{sy} C{sx + 100},{sy - 60 - offset} {sx - 80},{sy - 60 - offset} {sx - 50},{sy}"
-            lx, ly = sx + 10, sy - 30 - offset
-        else:
-            sx, sy, tx, ty = x1 + box_w / 2, y1 + box_h, x2 + box_w / 2, y2 + box_h
-            lane = max(sy, ty) + 40 + index * 10 + offset
-            path = f"M{sx},{sy} C{sx},{lane} {tx},{lane} {tx},{ty}"
-            lx, ly = (sx + tx) / 2, lane - 5
-        ly = _reserve_label(lx, ly, length, occupied)
+    for edge, (a, b), predicate, length, (path, lx, ly) in zip(
+        edges, pairs, predicates, lengths, routes, strict=True
+    ):
         evidence = "; ".join(
             str(e.get("reference", "")) for e in edge.get("evidence", []) if isinstance(e, dict)
         )
@@ -184,52 +172,40 @@ def graph_svg(graph: dict, instance: str = "graph") -> Markup:
             f'<g class="graph-edge" tabindex="0" role="group" aria-label="{escape(details, quote=True)}" '
             f'data-subject="{escape(a, quote=True)}" data-object="{escape(b, quote=True)}">',
             f'<title>{escape(details)}</title><path d="{path}" fill="none" stroke="#475569" '
-            f'stroke-width="1.7" marker-end="url(#{uid}-arrow)" clip-path="url(#{uid}-lanes)"/>',
+            f'stroke-width="1.7" stroke-linejoin="round" marker-end="url(#{uid}-arrow)"/>',
             f'<text x="{lx:g}" y="{ly:g}" text-anchor="middle" fill="#334155" '
             f'textLength="{length}" lengthAdjust="spacingAndGlyphs" '
             'style="paint-order:stroke;stroke:#f8fafc;stroke-width:4;stroke-linejoin:round">'
             f"{escape(predicate)}</text></g>",
         ]
-    # Crowded lanes and loops may need room beyond any side of the original canvas.
-    left = min(0, math.floor(min(box[0] for box in occupied)) - 8)
-    top = min(0, math.floor(min(box[1] for box in occupied)) - 8)
-    width = max(width, math.ceil(max(box[2] for box in occupied)) + 8) - left
-    height = max(height, math.ceil(max(box[3] for box in occupied)) + 8) - top
-    # Cut each disjoint label rectangle out of the paths' paint area.
-    # An arrow drawn later cannot strike through a previously drawn label.
-    clip = f"M{left},{top}h{width}v{height}h-{width}Z" + "".join(
-        f"M{x0 + 2:g},{y0 + 2:g}H{x1 - 2:g}V{y1 - 2:g}H{x0 + 2:g}Z"
-        for x0, y0, x1, y1 in occupied[len(nodes) :]
-    )
     out = [
         '<figure class="mechanism-diagram" style="margin:1rem 0">',
         "<figcaption>Directed graph · arrows run from subject to object. "
-        "Focus or hover over a node or arrow for details; the evidence table follows.</figcaption>",
-        f'<input type="checkbox" id="{uid}-scale"/>'
-        f'<label for="{uid}-scale"> Show at full size (scroll to explore)</label>',
-        f"<style>#{uid}-scale:checked ~ div svg {{width:{width}px;height:{height}px}}</style>",
+        "Scroll to explore. Focus or hover over a node or arrow for details. "
+        "The evidence table follows.</figcaption>",
+        f'<input type="checkbox" id="{uid}-scale"/><label for="{uid}-scale"> Fit to width</label>',
+        f"<style>#{uid}-scale:checked ~ div svg {{width:100%;height:auto}}</style>",
         '<div tabindex="0" role="region" aria-label="Scrollable mechanism graph" '
         'style="overflow:auto;max-height:75vh;border:1px solid #94a3b8;'
         'border-radius:8px;background:#f8fafc">',
         f'<svg xmlns="http://www.w3.org/2000/svg" class="mechanism-svg" role="group" '
         f'aria-labelledby="{uid}-title {uid}-desc" '
-        f'width="{width}" height="{height}" viewBox="{left} {top} {width} {height}" '
+        f'width="{width}" height="{height}" viewBox="0 0 {width} {height}" '
         'style="display:block;max-width:none;font:13px system-ui,sans-serif;color:#172033">',
         f'<title id="{uid}-title">{escape(title)}</title>',
         f'<desc id="{uid}-desc">{len(nodes)} nodes and {len(edges)} directed relationships. '
         "Labels and evidence are also available in the adjacent table.</desc>",
         f'<defs><marker id="{uid}-arrow" markerWidth="10" markerHeight="8" '
-        'refX="9" refY="4" orient="auto" markerUnits="userSpaceOnUse">'
-        '<path d="M0,0 L10,4 L0,8 Z" fill="#475569"/></marker>'
-        f'<clipPath id="{uid}-lanes"><path clip-rule="evenodd" d="{clip}"/></clipPath></defs>',
-        "<style>.mechanism-svg{width:100%;height:auto}.mechanism-svg .graph-node:focus rect,"
+        'refX="11" refY="4" orient="auto" markerUnits="userSpaceOnUse">'
+        '<path d="M0,0 L10,4 L0,8 Z" fill="#475569"/></marker></defs>',
+        "<style>.mechanism-svg{height:auto}.mechanism-svg .graph-node:focus rect,"
         ".mechanism-svg .graph-node:hover rect"
         "{stroke:#0369a1;stroke-width:3}.mechanism-svg .graph-edge:focus path,"
         ".mechanism-svg .graph-edge:hover path{stroke:#0369a1;stroke-width:3}</style>",
         *edge_markup,
     ]
     for key, node in nodes.items():
-        x, y = positions[key]
+        x, y, box_h = boxes[key]
         node_type = str(node.get("node_type") or "NODE")
         label = str(node.get("label") or key)
         detail = f"{label} ({node_type}); {key}"
@@ -239,12 +215,18 @@ def graph_svg(graph: dict, instance: str = "graph") -> Markup:
         out += [
             f'<g class="graph-node" tabindex="0" role="group" aria-label="{escape(detail, quote=True)}" '
             f'data-node-id="{escape(key, quote=True)}"><title>{escape(detail)}</title>',
-            f'<rect x="{x}" y="{y}" width="{box_w}" height="{box_h}" rx="8" '
+            f'<rect x="{x}" y="{y}" width="{_BOX_WIDTH}" height="{box_h}" rx="8" '
             f'fill="#e0f2fe" stroke="#0369a1"{dash}/>',
-            f'<text x="{x + 12}" y="{y + 19}" fill="#075985" font-size="10">{escape(node_type)}</text>',
+            f'<text x="{x + _PADDING}" y="{y + 19}" fill="#075985" font-size="10" '
+            f'textLength="{min(inner_width, 6 * len(node_type))}" lengthAdjust="spacingAndGlyphs">'
+            f"{escape(node_type)}</text>",
         ]
         for i, line in enumerate(lines[key]):
-            out.append(f'<text x="{x + 12}" y="{y + 39 + i * 17}" fill="#172033">{escape(line)}</text>')
+            out.append(
+                f'<text x="{x + _PADDING}" y="{y + 39 + i * 17}" fill="#172033" '
+                f'textLength="{min(inner_width, _CHAR_WIDTH * len(line))}" lengthAdjust="spacingAndGlyphs">'
+                f"{escape(line)}</text>"
+            )
         out.append("</g>")
     out.append("</svg></div></figure>")
     return Markup("\n".join(out))

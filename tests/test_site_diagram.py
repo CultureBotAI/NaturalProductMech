@@ -1,5 +1,7 @@
 """Exercise SVG layout, integrity, safety and the reviewed publication boundary."""
 
+import math
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -104,6 +106,29 @@ def test_multiple_graphs_have_distinct_markers_and_deterministic_output():
     assert "<svg" not in str(graph_svg({}))
 
 
+def layout_example(pairs, lengths):
+    return {
+        "nodes": [{"node_id": key} for key in sorted(set("".join(pairs)))],
+        "edges": [
+            {"subject": a, "object": b, "predicate": str(i).zfill(length)}
+            for i, ((a, b), length) in enumerate(zip(pairs, lengths, strict=True))
+        ],
+    }
+
+
+def path_points(edge):
+    return [
+        (float(x), float(y))
+        for x, y in re.findall(r"(-?[\d.]+),(-?[\d.]+)", edge.find("s:path", NS).get("d"))
+    ]
+
+
+def predicate_box(label):
+    x, y = float(label.get("x")), float(label.get("y"))
+    half = float(label.get("textLength")) / 2 + 2
+    return x - half, y - 15, x + half, y + 6
+
+
 def assert_label_clearance(diagram, graph):
     """Compare painted areas in SVG units, including the predicate's 4px outline."""
     left, top, width, height = map(float, diagram.get("viewBox").split())
@@ -113,13 +138,8 @@ def assert_label_clearance(diagram, graph):
         occupied.append((x, y, x + w, y + h))
     labels = diagram.findall('.//s:g[@class="graph-edge"]/s:text', NS)
     assert [label.text for label in labels] == [edge["predicate"] for edge in graph["edges"]]
-    for label in labels:
-        x, y = float(label.get("x")), float(label.get("y"))
-        assert not any(x0 <= x <= x1 and y0 <= y <= y1 for x0, y0, x1, y1 in occupied), (label.text, x, y)
-    for label in labels:
-        x, y = float(label.get("x")), float(label.get("y"))
-        half = float(label.get("textLength", 7 * len(label.text))) / 2 + 2
-        box = x - half, y - 15, x + half, y + 6
+    label_boxes = list(map(predicate_box, labels))
+    for label, box in zip(labels, label_boxes, strict=True):
         assert left <= box[0] < box[2] <= left + width
         assert top <= box[1] < box[3] <= top + height
         for x0, y0, x1, y1 in occupied:
@@ -129,6 +149,27 @@ def assert_label_clearance(diagram, graph):
                 (x0, y0, x1, y1),
             )
         occupied.append(box)
+
+    # The stroke itself must be clear, without a mask cutting out most of an edge.
+    # A cubic lies within the bounds of its endpoints and control points.
+    arrivals = set()
+    for edge in diagram.findall('.//s:g[@class="graph-edge"]', NS):
+        path = edge.find("s:path", NS)
+        assert path.get("clip-path") is None
+        points = path_points(edge)
+        assert points[-1] not in arrivals
+        arrivals.add(points[-1])
+        segments = (
+            [points[:2], points[1:-1], points[-2:]]
+            if "C" in path.get("d")
+            else list(zip(points, points[1:], strict=False))
+        )
+        for segment in segments:
+            xs, ys = zip(*segment, strict=True)
+            for x0, y0, x1, y1 in label_boxes:
+                assert (
+                    max(xs) + 1.5 <= x0 or min(xs) - 1.5 >= x1 or max(ys) + 1.5 <= y0 or min(ys) - 1.5 >= y1
+                ), (path.get("d"), (x0, y0, x1, y1))
 
 
 def test_crossing_edges_with_distinct_endpoints_reserve_separate_labels():
@@ -141,12 +182,6 @@ def test_crossing_edges_with_distinct_endpoints_reserve_separate_labels():
     }
     diagram = svg(graph)
     assert_label_clearance(diagram, graph)
-    # Later arrows must not paint through earlier labels.
-    clip = diagram.find(".//s:clipPath", NS)
-    assert clip is not None
-    assert clip.find("s:path", NS).get("clip-rule") == "evenodd"
-    for path in diagram.findall('.//s:g[@class="graph-edge"]/s:path', NS):
-        assert path.get("clip-path") == f"url(#{clip.get('id')})"
 
 
 def test_edge_skipping_a_column_clears_the_intervening_node():
@@ -185,3 +220,70 @@ def test_long_and_crowded_labels_stay_in_view_for_every_edge_direction():
     }
     assert_label_clearance(svg(graph), graph)
     assert graph_svg(graph) == graph_svg(graph)
+
+
+@pytest.mark.parametrize("count", [2, 24])
+def test_parallel_predicates_follow_distinct_visible_paths_to_their_targets(count):
+    graph = layout_example(["ab"] * count, [31] * count)
+    diagram = svg(graph)
+    assert_label_clearance(diagram, graph)
+    edges = diagram.findall('.//s:g[@class="graph-edge"]', NS)
+    routes = [path_points(edge) for edge in edges]
+    target = diagram.find('.//s:g[@data-node-id="b"]/s:rect', NS)
+    for edge, route in zip(edges, routes, strict=True):
+        (sx, sy), (end, y) = route[:2]
+        tx, ty = route[-1]
+        assert tx == float(target.get("x"))
+        assert float(target.get("y")) < ty < float(target.get("y")) + float(target.get("height"))
+        # A full uninterrupted run immediately underneath each predicate.
+        left, _, right, bottom = predicate_box(edge.find("s:text", NS))
+        assert sy == y and sx < left < right < end and 0 < y - bottom <= 8
+
+
+def test_return_labels_leave_the_loop_arrowhead_intact():
+    graph = layout_example(["ab", "ab", "ba", "ba", "cc"], [5, 5, 51, 51, 5])
+    diagram = svg(graph)
+    assert_label_clearance(diagram, graph)
+    marker = diagram.find(".//s:marker", NS)
+    edges = diagram.findall('.//s:g[@class="graph-edge"]', NS)
+    # Bound the entire oriented triangle, including its base.
+    w, h = float(marker.get("markerWidth")), float(marker.get("markerHeight"))
+    dx, dy = float(marker.get("refX")), float(marker.get("refY"))
+    corners = [(-dx, -dy), (w - dx, h / 2 - dy), (-dx, h - dy)]
+    for edge in edges:
+        (x, y), (tx, ty) = path_points(edge)[-2:]
+        angle = math.atan2(ty - y, tx - x)
+        cos, sin = math.cos(angle), math.sin(angle)
+        xs = [tx + u * cos - v * sin for u, v in corners]
+        ys = [ty + u * sin + v * cos for u, v in corners]
+        for other in edges:
+            x0, y0, x1, y1 = predicate_box(other.find("s:text", NS))
+            assert max(xs) <= x0 or x1 <= min(xs) or max(ys) <= y0 or y1 <= min(ys)
+
+
+@pytest.mark.parametrize(("key", "count", "pairs"), [("a", 87, ["ab"]), ("c", 29, ["ab", "ac", "bc"])])
+def test_wide_node_text_stays_inside_its_box(key, count, pairs):
+    graph = layout_example(pairs, [31] * len(pairs))
+    node = next(n for n in graph["nodes"] if n["node_id"] == key)
+    node["label"] = "W" * count
+    diagram = svg(graph)
+    assert_label_clearance(diagram, graph)
+    group = diagram.find(f'.//s:g[@data-node-id="{key}"]', NS)
+    rect = group.find("s:rect", NS)
+    left, top, w, h = (float(rect.get(attr)) for attr in ("x", "y", "width", "height"))
+    lines = group.findall("s:text", NS)[1:]
+    assert "".join(line.text for line in lines) == node["label"]
+    for line in lines:
+        # 29 Ws measured 348 units on the reviewer's 13px system font.
+        width = float(line.get("textLength", 12 * len(line.text)))
+        assert left < float(line.get("x")) <= left + w - 10 - width
+        assert top + 13 <= float(line.get("y")) <= top + h - 5
+
+
+def test_phone_starts_at_native_size_and_fit_is_opt_in():
+    figure = str(graph_svg(layout_example(["ab", "bc"], [31, 31])))
+    assert "Fit to width" in figure
+    assert "overflow:auto" in figure
+    assert re.search(r'<input type="checkbox" id="[^"]+-scale"\s*/>', figure)
+    assert re.search(r":checked\s*~\s*div svg\s*\{width:100%;height:auto", figure)
+    assert ".mechanism-svg{width:100%" not in figure
