@@ -1024,20 +1024,34 @@ def build(out_dir: Path) -> tuple[int, int]:
     (out_dir / "404.html").write_text(env.get_template("not_found.html").render(
         root=SITE_BASE), encoding="utf-8")
 
+    def omissions(plotted: set[str]) -> list[dict[str, str]]:
+        return sorted(
+            ({"identifier": record["identifier"], "label": record["label"], "href": record["href"]}
+             for pathway in pathways for record in pathway["records"]
+             if record["identifier"] not in plotted),
+            key=lambda row: row["identifier"],
+        )
+
     # The corpus map, when its JSON has been built. Committed and small, so the
     # site renders the historical coordinates only when the artifact is present.
     corpus_map_path = REPO_ROOT / "data" / "embeddings" / "corpus_map.json"
     if corpus_map_path.exists():
-        corpus_map = json.loads(corpus_map_path.read_text(encoding="utf-8"))
-        corpus_map = join_text_map(corpus_map, href_by_identifier)
+        artifact = json.loads(corpus_map_path.read_text(encoding="utf-8"))
+        corpus_map = join_text_map(artifact, href_by_identifier)
+        # The map is computed apart from the pages, so it can lag the corpus.
+        # The page names what it leaves out instead of drawing fewer points
+        # than the site counts without a word.
         (out_dir / "map.html").write_text(
             env.get_template("map.html").render(
-                root="", map=corpus_map, **common,
+                root="", map=corpus_map, total=len(href_by_identifier),
+                unplotted=omissions(set(corpus_map["hrefs"])),
+                dropped=len(artifact["points"]) - len(corpus_map["points"]),
                 # Embedded as JSON in a <script> tag, so the two characters
                 # that would end it early are escaped.
                 map_json=json.dumps(corpus_map, separators=(",", ":"))
                 .replace("<", "\\u003c").replace("\u2028", "\\u2028")
-                .replace("\u2029", "\\u2029")),
+                .replace("\u2029", "\\u2029"),
+                **common),
             encoding="utf-8")
 
     # The structure map, when its artifact has been built. Skipped rather than
@@ -1048,6 +1062,7 @@ def build(out_dir: Path) -> tuple[int, int]:
         (out_dir / "chemical-map.html").write_text(
             env.get_template("chemical_map.html").render(
                 root="", quality=chemical_map["quality"],
+                unplotted=omissions({r["identifier"] for r in chemical_map["records"]}),
                 model_version=chemical_map["model_version"],
                 total=len(records), **common),
             encoding="utf-8")
@@ -1065,7 +1080,9 @@ def build(out_dir: Path) -> tuple[int, int]:
         seq_map = json.loads(sequence_map_path.read_text(encoding="utf-8"))
         (out_dir / "sequence-map.html").write_text(
             env.get_template("sequence_map.html").render(
-                root="", seq_map=seq_map, **common
+                root="", seq_map=seq_map, total=len(records),
+                unplotted=omissions({r["id"] for p in seq_map["proteins"] for r in p["records"]}),
+                **common
             ),
             encoding="utf-8",
         )

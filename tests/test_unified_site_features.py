@@ -612,6 +612,41 @@ def test_record_page_report_route_names_the_record_and_its_page():
 
 
 # ---------------------------------------------------------------------------
+# visual_alternative and text_map: every map has a table; the text map says
+# what it leaves out
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("rel, prefix", [("map.html", "corpus-map"), ("chemical-map.html", "map"),
+                                         ("sequence-map.html", "seq")])
+def test_every_map_has_a_lazily_filled_table_alternative(rel, prefix):
+    text = page(rel)
+    table = between(text, f'<details class="map-table" id="{prefix}-table">', "</details>")
+    assert "<summary>View data as table</summary>" in table
+    assert f'<tbody id="{prefix}-table-body"></tbody>' in table
+    assert 'role="region" tabindex="0" aria-label="' in table
+    script = text if rel != "chemical-map.html" else page("chemical-map.js")
+    assert f'getElementById("{prefix}-table-body")' in script
+    assert 'addEventListener("toggle", renderTable)' in script
+    assert "<noscript>" in text
+
+
+def test_text_map_names_every_record_it_leaves_out(loaded):
+    import json
+
+    artifact = json.loads((REPO_ROOT / "data/embeddings/corpus_map.json").read_text())
+    records = {doc["identifier"]: site.record_href(doc, path) for path, doc in loaded}
+    plotted = {point[3] for point in artifact["points"] if point[3] in records}
+    coverage = between(page("map.html"), 'id="map-coverage"', "</p>")
+    assert f"{len(plotted)} of the {len(records)} published records are plotted." in coverage
+    missing = sorted(set(records) - plotted)
+    assert len(hrefs(coverage)) == len(missing)
+    for identifier in missing:
+        assert identifier in coverage and records[identifier] in hrefs(coverage), identifier
+    dropped = sum(1 for point in artifact["points"] if point[3] not in records)
+    assert f"{dropped} point" in coverage
+
+
+# ---------------------------------------------------------------------------
 # curation_notice: how records are produced, in the repository's own words
 # ---------------------------------------------------------------------------
 
@@ -685,6 +720,23 @@ def test_sibling_tags_wrap_and_wide_tables_scroll_inside_named_regions():
 def test_landing_search_promises_only_what_browse_searches():
     placeholder = re.search(r'class="hero-search".*?placeholder="([^"]*)"', page("index.html"), re.S)
     assert placeholder and "producer" not in placeholder.group(1).lower()
+
+
+def test_structure_and_sequence_maps_account_for_every_record(loaded):
+    import json
+
+    records = {doc["identifier"]: site.record_href(doc, path) for path, doc in loaded}
+    sequences = json.loads(page("data/sequence_map.json"))
+    structures = json.loads(page("data/chemical-structure-map.json"))
+    for rel, ids in (
+        ("sequence-map.html", {r["id"] for p in sequences["proteins"] for r in p["records"]}),
+        ("chemical-map.html", {r["identifier"] for r in structures["records"]}),
+    ):
+        missing = sorted(set(records) - ids)
+        coverage = between(page(rel), 'id="map-coverage"', "</section>")
+        assert f"{len(missing)} of {len(records)} published records omitted" in coverage
+        assert hrefs(coverage) == [records[key] for key in missing]
+        assert all(key in coverage for key in missing)
 
 
 def test_publication_root_404_recovers_from_any_depth():

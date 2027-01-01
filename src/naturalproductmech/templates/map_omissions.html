@@ -1,0 +1,13 @@
+<section id="map-coverage" aria-label="Records omitted from this map">
+{% if unplotted %}<details>
+  <summary>{{ unplotted|length }} of {{ total }} published records omitted from this map</summary>
+  <ul>
+  {% for item in unplotted %}
+    <li><a href="{{ item.href }}">{{ item.label }}</a> (<span class="mono">{{ item.identifier }}</span>)</li>
+  {% endfor %}
+  </ul>
+</details>
+{% else %}
+  <p class="meta">0 of {{ total }} published records omitted from this map.</p>
+{% endif %}
+</section>

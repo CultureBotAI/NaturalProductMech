@@ -34,7 +34,8 @@ def probe(tmp_path, page, script, setup=""):
     </script>""", encoding="utf-8")
     run = subprocess.run(
         # Phones overlay their scrollbars. Linux would take 15 px from the tested width.
-        [chrome, "--headless", "--hide-scrollbars", "--disable-background-networking", "--no-first-run",
+        [chrome, *(["--no-sandbox"] if os.environ.get("CI") else []), "--headless",
+         "--hide-scrollbars", "--disable-background-networking", "--no-first-run",
          f"--user-data-dir={tmp_path / 'profile'}", "--dump-dom", "--virtual-time-budget=2000",
          path.as_uri()],
         capture_output=True, text=True, check=True, timeout=40,
