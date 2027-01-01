@@ -188,8 +188,9 @@ sentence model reads them as noise. A chemical-similarity map is a different art
       var tr = document.createElement("tr");
       var name = document.createElement("th");
       name.scope = "row";
-      var link = document.createElement("a");
-      link.href = data.hrefs[p[3]];
+      var href = data.hrefs[p[3]];
+      var link = document.createElement(href ? "a" : "span");
+      if (href) link.href = href;
       link.textContent = p[4];
       name.appendChild(link);
       var id = document.createElement("td");
