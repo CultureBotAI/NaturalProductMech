@@ -643,3 +643,27 @@ def test_no_causal_graph_declares_a_node_nothing_connects(records):
             if isolated:
                 offenders.append((record["identifier"], graph.get("graph_id"), isolated))
     assert not offenders, f"causal graphs with nodes no edge touches: {offenders[:3]}"
+
+
+def test_published_pubchem_links_and_observations_have_exact_owners(records):
+    """Recompute eligible key/AID pairs directly from the raw tables."""
+    raw = REPO_ROOT / "data/raw"
+    _, properties = read_tsv(raw / "pubchem_compound_keys.tsv")
+    keys = {p["cid"]: p["standard_inchi_key"] for p in properties}
+    assert len(keys) == len(properties)
+    _, assays = read_tsv(raw / "pubchem_bioassay.tsv")
+    eligible = {
+        (r["standard_inchi_key"], r["aid"]) for r in assays
+        if r["aid"] and r["aid"] != "1195" and keys.get(r["cid"]) == r["standard_inchi_key"]
+    }
+    for doc in records:
+        owner = doc["chemical_structure"]["standard_inchi_key"]
+        for link in doc.get("xrefs", []):
+            if link.startswith("pubchem:"):
+                assert keys[link.removeprefix("pubchem:")] == owner, doc["identifier"]
+        for observation in doc.get("bioactivities", []):
+            for evidence in observation["evidence"]:
+                note = evidence.get("notes", "")
+                if note.startswith("PubChem BioAssay AID "):
+                    aid = note.split()[3].rstrip(".,;")
+                    assert (owner, aid) in eligible, (doc["identifier"], aid)

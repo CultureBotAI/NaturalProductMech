@@ -21,3 +21,19 @@ def compound_keys(rows: list[dict[str, str]] | None = None) -> dict[str, str]:
             raise ValueError(f"Invalid InChIKey for PubChem CID {cid}")
         keys[cid] = key
     return keys
+
+
+# Version 1 of AID 1195 assigns Active to every listed dose. Preserve the row in
+# the source table without treating the administrative flag as an experiment.
+DOSE_TITLE = "DSSTox (FDAMDD) FDA Maximum (Recommended) Daily Dose Database"
+DOSE_SOURCE = "EPA DSSTox"
+
+
+def dose_listing(row: dict[str, str]) -> bool:
+    if row["aid"] != "1195":
+        return False
+    if (row["assay_name"] != DOSE_TITLE or row["assay_type"] != "Other"
+            or row["depositor"] != DOSE_SOURCE or row["activity_outcome"] != "Active"
+            or row["activity_name"] or row["activity_value_um"]):
+        raise ValueError("PubChem AID 1195 row changed; review the protocol before importing")
+    return True

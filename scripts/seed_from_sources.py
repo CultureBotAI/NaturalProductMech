@@ -94,7 +94,7 @@ from naturalproductmech.grading import (  # noqa: E402
     grade_production,
     load_evidence_map,
 )
-from naturalproductmech.pubchem import compound_keys  # noqa: E402
+from naturalproductmech.pubchem import compound_keys, dose_listing  # noqa: E402
 from naturalproductmech.validation.write_validated import (  # noqa: E402
     ValidationFailedError,
     write_validated_natural_product,
@@ -943,8 +943,11 @@ def build_records(inventories: dict[str, list[dict[str, str]]]) -> list[dict[str
             continue
         # Preserve pinned exclusion discussions even when identity also fails.
         key = row["standard_inchi_key"]
-        if assay_key(row) in assay_exclusions or pubchem.get(row["cid"], key) == key:
-            assays_by_key[key].append(row)
+        if assay_key(row) not in assay_exclusions and (
+            dose_listing(row) or pubchem.get(row["cid"]) != key
+        ):
+            continue
+        assays_by_key[key].append(row)
 
     # The sibling corpus, pinned. A compound in both keeps its antimicrobial
     # mechanism there and is linked from here, never copied.
@@ -1500,7 +1503,7 @@ def build_records(inventories: dict[str, list[dict[str, str]]]) -> list[dict[str
         if any(decision["xref"] in xrefs for decision in excluded_xrefs):
             raise ValueError("excluded xref reintroduced by another source row; adjudicate all assertions")
         xrefs = [x for x in xrefs if not x.startswith("pubchem:")
-                 or pubchem.get(x.removeprefix("pubchem:"), key) == key]
+                 or pubchem.get(x.removeprefix("pubchem:")) == key]
         if xrefs:
             doc["xrefs"] = xrefs
         if producers:

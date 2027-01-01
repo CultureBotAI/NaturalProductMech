@@ -33,7 +33,24 @@ def inputs():
             "pubchem_bioassay_exclusions": [decision]}
 
 
-def test_exact_row_removed_but_other_assays_and_owners_unchanged(inputs):
+@pytest.fixture
+def experiment(inputs):
+    # Isolate the exclusion rule using a matching test compound and an ordinary
+    # assay. The real mismatched CID and AID 1195 now fail independent gates.
+    inputs["mibig_compounds"][0]["database_ids"] = "pubchem:900000001"
+    row, = inputs["pubchem_bioassay"]
+    row.update(cid="900000001", aid="990", assay_name="Example experiment", depositor="Example")
+    decision, = inputs["pubchem_bioassay_exclusions"]
+    decision.update(cid=row["cid"], aid=row["aid"], expected_source_row_sha256=row_digest(row),
+                    reference="https://example.org/990", rationale="Synthetic row-specific exclusion.")
+    inputs["pubchem_compound_keys"] = [
+        {"cid": cid, "standard_inchi_key": KEY} for cid in (row["cid"], "999")
+    ]
+    return inputs
+
+
+def test_exact_row_removed_but_other_assays_and_owners_unchanged(experiment):
+    inputs = experiment
     original = inputs["pubchem_bioassay"][0]
     other_key = inputs["mibig_compounds"][1]["standard_inchi_key"]
     inputs["pubchem_bioassay"] += [
@@ -62,11 +79,12 @@ def test_exact_row_removed_but_other_assays_and_owners_unchanged(inputs):
         assert new == old
 
 
-def test_sole_excluded_call_has_no_activity_or_summary(inputs):
+def test_sole_excluded_call_has_no_activity_or_summary(experiment):
+    inputs = experiment
     owner = next(d for d in seed.build_records(inputs)
                  if d["chemical_structure"]["standard_inchi_key"] == KEY)
     assert "bioactivities" not in owner and "bioactivity_summary" not in owner
-    assert "pubchem:72396" in owner["xrefs"]  # xref and assay decisions are independent
+    assert "pubchem:900000001" in owner["xrefs"]  # xref and assay decisions are independent
     stale = deepcopy(owner)
     stale["discussions"][0].update(status="OPEN", resolution_note="stale answer", evidence=[])
     expected = deepcopy(owner["discussions"])

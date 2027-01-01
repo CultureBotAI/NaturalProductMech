@@ -31,7 +31,7 @@ def test_exact_strain_rows_and_xref_exclusion_change_only_reviewed_claims():
         assert ("AQ 3354" if is_wp1 else "MVP01 (zero)") in evidence["notes"]
         if is_wp1:
             assert "xrefs" not in new
-            new["xrefs"] = old["xrefs"]
+            assert "xrefs" not in old  # identity alone excludes 197680
             discussion, = new.pop("discussions")
             assert discussion["status"] == "RESOLVED" and "#929" in discussion["resolution_note"]
         else:

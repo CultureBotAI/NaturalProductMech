@@ -118,7 +118,7 @@ extract-taxonomy *args:
 extract-bioassay-dry:
     uv run python scripts/extract_pubchem_bioassay.py --dry-run
 
-# ONE real call, then stop. Read the written rows before the batch.
+# One CID with its property and assay metadata. Read the written rows before the batch.
 extract-bioassay-canary:
     uv run python scripts/extract_pubchem_bioassay.py --canary
 
