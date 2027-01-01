@@ -12,6 +12,7 @@ from scripts import seed_from_sources as seed
     ("3035817", "KOZFSFOOLUUIGY-BLIZRMSTSA-N", "KOZFSFOOLUUIGY-SOLYNIJKSA-N", 115, True),
     ("5280980", "HZZVJAQRINQKSD-INJCQMSSSA-N", "HZZVJAQRINQKSD-PBFISZAISA-N", 6, True),
     ("9845622", "SLYDIPAXCVVRNY-BBJHAQHQSA-N", "SLYDIPAXCVVRNY-UOWMTANKSA-N", 3, False),
+    ("5289019", "HXCSJGHKDZKLKV-KCTIBYJUSA-N", "KGTDRFCXGRULNK-JYOBTZKQSA-N", 2, False),
 ])
 def test_only_exact_owner_can_use_cid(tmp_path, monkeypatch, cid, wrong, exact, count, has_owner):
     """The historical rows keep their original key even when an exact owner exists."""
