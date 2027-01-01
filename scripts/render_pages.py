@@ -183,7 +183,7 @@ def antibiotic_routes() -> dict[str, list[dict[str, str]]]:
 def related_link(link: dict[str, Any], structure: dict[str, Any]) -> dict[str, Any]:
     result = dict(link)
     token, separator, note = (link.get("basis") or "").partition(":")
-    if re.fullmatch(r"[A-Z]+(?:_[A-Z]+)+", token):
+    if token in {"SAME_INCHIKEY", "SAME_MIBIG_PRODUCT", "SAME_TERMINAL_PRODUCT_INCHIKEY"}:
         token = token.lower().replace("_", " ")
     result["basis_label"] = token + separator + note
     if link.get("corpus") == "AntibioticMech":

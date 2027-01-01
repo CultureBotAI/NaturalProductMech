@@ -149,6 +149,8 @@ def test_pathway_record_links(slug, identifier, page):
     ("SAME_TERMINAL_PRODUCT_INCHIKEY: CHEBI:58515 in ChEBI, gene_A.",
      "same terminal product inchikey: CHEBI:58515 in ChEBI, gene_A."),
     ("Free text: Keep_A <B>", "Free text: Keep_A &lt;B&gt;"),
+    ("KEGG_PATHWAY:map00010 corroborated by ID_A.", "KEGG_PATHWAY:map00010 corroborated by ID_A."),
+    ("SAME_INCHIKEY_EXTENDED", "SAME_INCHIKEY_EXTENDED"),
 ])
 def test_related_basis_text_preserves_the_note(basis, expected):
     link = {"corpus": "PathwayMech", "identifier": "MIBiG:BGC0002072",
