@@ -5,7 +5,7 @@ Purpose:
   An EVALUATOR, not an extractor. CAS Common Chemistry is licensed under
   CC BY-NC 4.0 (https://commonchemistry.cas.org/terms), and this corpus's record
   content is CC BY 4.0, so `scripts/check_source_queue.py` blocks seeding under
-  `NON_COMMERCIAL` terms.
+  `NONCOMMERCIAL` terms.
 
   What proceeds without redistributing CC BY-NC data is evaluating how the 9
   `REVIEW_NEEDED` records (where two 3-star ChEBI entries share one Standard
@@ -48,7 +48,7 @@ DEFAULT_CAS_TSV = (
 
 CAS_LICENSE = "CC-BY-NC-4.0"
 CORPUS_LICENSE = "CC-BY-4.0"
-REDISTRIBUTION_CLASS = "NON_COMMERCIAL"
+REDISTRIBUTION_CLASS = "NONCOMMERCIAL"
 
 INCHIKEY_PREFIX_RE = re.compile(r"^InChIKey=", re.IGNORECASE)
 ZWITTERION_SIGNAL_RE = re.compile(r"\[\w+\+\].*\[\w+-\]|\[\w+-\].*\[\w+\+\]")

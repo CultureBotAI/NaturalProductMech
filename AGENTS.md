@@ -145,7 +145,7 @@ inline `causal_graphs` and components referenced through `causal_graph_refs`.
 
 Candidates live in `curation/source_queue.tsv`, ranked by the corpus gap they
 close. The checker enforces: a source cannot be ADOPTED while its redistribution
-terms are UNVERIFIED; a source with RESTRICTED, SHARE_ALIKE or NON_COMMERCIAL
+terms are UNVERIFIED; a source with RESTRICTED, SHARE_ALIKE or NONCOMMERCIAL
 terms cannot be seeded; a `compound → taxon` source must declare whether it
 fills `producer_organisms` or `occurrences`. Adoption is a pull request that
 adds the extractor path, the committed inventory, its manifest entry and its
