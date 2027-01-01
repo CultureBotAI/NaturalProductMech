@@ -210,9 +210,10 @@ def bioactivity_target(observation: dict[str, Any]) -> str:
         return observation["target_enzyme"]
     for evidence in observation.get("evidence") or []:
         match = re.search(
-            r"\bTarget accession (\S+) was left ungrounded because "
+            r"(?:^|\. )Target accession (.+?) was left ungrounded because "
             r"PubChem did not provide a UniProtKB accession\.",
             evidence.get("notes") or "",
+            re.DOTALL,
         )
         if match:
             return f"{match[1]} (ungrounded)"
