@@ -81,6 +81,14 @@ from naturalproductmech.graph_components import read_natural_product  # noqa: E4
 from naturalproductmech.site_diagram import reviewed_diagram  # noqa: E402
 
 
+@lru_cache(maxsize=1)
+def taxonmech_published_ids() -> frozenset[str]:
+    """Read the verified subset of TaxonMech's published record routes."""
+    path = REPO_ROOT / "conf" / "taxonmech_published_ids.txt"
+    return frozenset(line for line in path.read_text(encoding="utf-8").splitlines()
+                     if line and not line.startswith("#"))
+
+
 def corpus_commit() -> str:
     """The commit the corpus was rendered from, or a marker when unknown.
 
@@ -225,6 +233,7 @@ def build_record(path: Path, doc: dict[str, Any]) -> dict[str, Any]:
     producers = []
     for p in doc.get("producer_organisms") or []:
         producers.append({**p, "causal": p.get("evidence_basis") in CAUSAL_BASES,
+                          "published_in_taxonmech": p.get("taxon_id") in taxonmech_published_ids(),
                           "evidence": p.get("evidence") or [],
                           "references": list(dict.fromkeys(references(p)))})
     occurrences = []

@@ -223,10 +223,11 @@ by the corpus tests.</p>
   <a class="tag" href="https://culturebotai.github.io/AntibioticMech/pages/browse.html?q={{ (r.structure.standard_inchi_key or r.label) | urlencode }}">AntibioticMech ({{ r.label }}) &nearr;</a>
   <a class="tag" href="https://culturebotai.github.io/MediaIngredientMech/app/?search={{ r.identifier | urlencode }}">MediaIngredientMech ({{ r.identifier }}) &nearr;</a>
   {% for p in r.producers[:4] %}
-  {% if p.taxon_id %}
-  <a class="tag" href="https://culturebotai.github.io/TaxonMech/pages/taxon.html?id={{ p.taxon_id|urlencode|replace('%3A', ':') }}">TaxonMech: {{ p.taxon_label }} ({{ p.taxon_id }}) &nearr;</a>
-  {% elif p.taxon_label %}
-  <a class="tag" href="https://culturebotai.github.io/TaxonMech/pages/browse.html?q={{ p.taxon_label|urlencode }}">TaxonMech: {{ p.taxon_label }} &nearr;</a>
+  {% if p.published_in_taxonmech %}
+  <a class="tag" href="https://culturebotai.github.io/TaxonMech/pages/taxon.html?id={{ p.taxon_id|urlencode|replace('%3A', ':') }}">TaxonMech: {% if p.taxon_label %}{{ p.taxon_label }} ({{ p.taxon_id }}){% else %}{{ p.taxon_id }}{% endif %} &nearr;</a>
+  {% elif p.taxon_label or p.taxon_id %}
+  {% set query = p.taxon_label or p.taxon_id %}
+  <a class="tag" href="https://culturebotai.github.io/TaxonMech/pages/browse.html?q={{ query|urlencode }}">Search TaxonMech: {{ query }} &nearr;</a>
   {% endif %}
   {% endfor %}
   {% for c in r.clusters[:3] %}
