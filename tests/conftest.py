@@ -40,8 +40,8 @@ def minimal_record() -> dict[str, Any]:
     """The smallest record the schema accepts.
 
     Every required field and nothing else, so a test that adds one field is
-    testing that field. Erythromycin A, because it is the canary in CLAUDE.md
-    and exercises the AntibioticMech join.
+    testing that field. The justfile names erythromycin A as the canary
+    (`just seed-canary CHEBI:42355`) because it exercises the AntibioticMech join.
     """
     return {
         "identifier": "CHEBI:42355",

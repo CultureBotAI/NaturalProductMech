@@ -29,6 +29,7 @@ import argparse
 import csv
 import filecmp
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -78,6 +79,14 @@ from naturalproductmech.claw_facets.facets import verify  # noqa: E402
 from naturalproductmech.grading import CAUSAL_BASES  # noqa: E402
 from naturalproductmech.graph_components import read_natural_product  # noqa: E402
 from naturalproductmech.site_diagram import reviewed_diagram  # noqa: E402
+
+
+@lru_cache(maxsize=1)
+def taxonmech_published_ids() -> frozenset[str]:
+    """Read the verified subset of TaxonMech's published record routes."""
+    path = REPO_ROOT / "conf" / "taxonmech_published_ids.txt"
+    return frozenset(line for line in path.read_text(encoding="utf-8").splitlines()
+                     if line and not line.startswith("#"))
 
 
 def corpus_commit() -> str:
@@ -181,6 +190,10 @@ def antibiotic_routes() -> dict[str, list[dict[str, str]]]:
 
 def related_link(link: dict[str, Any], structure: dict[str, Any]) -> dict[str, Any]:
     result = dict(link)
+    token, separator, note = (link.get("basis") or "").partition(":")
+    if token in {"SAME_INCHIKEY", "SAME_MIBIG_PRODUCT", "SAME_TERMINAL_PRODUCT_INCHIKEY"}:
+        token = token.lower().replace("_", " ")
+    result["basis_label"] = token + separator + note
     if link.get("corpus") == "AntibioticMech":
         rows = [r for r in antibiotic_routes().get(link.get("identifier"), [])
                 if r["standard_inchi_key"] == structure.get("standard_inchi_key")
@@ -193,7 +206,26 @@ def related_link(link: dict[str, Any], structure: dict[str, Any]) -> dict[str, A
                 category = "unspecified"
             result["url"] = ("https://culturebotai.github.io/AntibioticMech/pages/"
                              f"{quote(category, safe='')}/{quote(slug, safe='')}.html")
+    elif link.get("corpus") == "PathwayMech" and link.get("identifier"):
+        page = quote(link["identifier"].replace(":", "_"), safe="")
+        result["url"] = f"https://culturebotai.github.io/PathwayMech/pages/records/{page}.html"
     return result
+
+
+def bioactivity_target(observation: dict[str, Any]) -> str:
+    """Display the seeder's explicit PubChem fallback without asserting a database link."""
+    if observation.get("target_enzyme"):
+        return observation["target_enzyme"]
+    for evidence in observation.get("evidence") or []:
+        match = re.search(
+            r"(?:^|\. )Target accession (.+?) was left ungrounded because "
+            r"PubChem did not provide a UniProtKB accession\.",
+            evidence.get("notes") or "",
+            re.DOTALL,
+        )
+        if match:
+            return f"{match[1]} (ungrounded)"
+    return "Not recorded"
 
 
 def build_record(path: Path, doc: dict[str, Any]) -> dict[str, Any]:
@@ -201,6 +233,7 @@ def build_record(path: Path, doc: dict[str, Any]) -> dict[str, Any]:
     producers = []
     for p in doc.get("producer_organisms") or []:
         producers.append({**p, "causal": p.get("evidence_basis") in CAUSAL_BASES,
+                          "published_in_taxonmech": p.get("taxon_id") in taxonmech_published_ids(),
                           "evidence": p.get("evidence") or [],
                           "references": list(dict.fromkeys(references(p)))})
     occurrences = []
@@ -231,7 +264,7 @@ def build_record(path: Path, doc: dict[str, Any]) -> dict[str, Any]:
         result = "; ".join(part for part in (measured, b.get("call")) if part)
         bioactivities.append({"assay": b.get("assay", ""), "result": result,
                               "reference": first_reference(b), "source": b,
-                              "target": b.get("target_enzyme") or "Not recorded"})
+                              "target": bioactivity_target(b)})
     steps = []
     for s in doc.get("biosynthetic_pathway") or []:
         steps.append({
@@ -429,8 +462,7 @@ def build(out_dir: Path) -> tuple[int, int]:
         root=SITE_BASE, build_provenance=provenance), encoding="utf-8")
 
     # The corpus map, when its JSON has been built. Committed and small, so the
-    # site renders it whenever it is there and skips it otherwise — a checkout
-    # where `just embed-map` has never run gets no half-drawn page.
+    # site renders the historical coordinates only when the artifact is present.
     corpus_map_path = REPO_ROOT / "data" / "embeddings" / "corpus_map.json"
     if corpus_map_path.exists():
         corpus_map = json.loads(corpus_map_path.read_text(encoding="utf-8"))

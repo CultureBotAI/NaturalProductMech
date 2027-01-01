@@ -127,3 +127,73 @@ def test_all_record_grounding_notes_are_retained_in_the_view():
             assert 'Grounding review:' in render('record.html', r=built)
             count += 1
     assert count > 0
+
+
+@pytest.mark.parametrize(("slug", "identifier", "page"), [
+    ("polyketides/linearmycin-a", "MIBiG:BGC0002072", "MIBiG_BGC0002072"),
+    ("polyketides/linearmycin-b", "MIBiG:BGC0002072", "MIBiG_BGC0002072"),
+    ("unclassified/linearmycin-c", "MIBiG:BGC0002072", "MIBiG_BGC0002072"),
+    ("amino_acids_and_peptides/ectoine", "MetaCyc:P101-PWY", "MetaCyc_P101-PWY"),
+])
+def test_pathway_record_links(slug, identifier, page):
+    path = site.CORPUS_DIR / f"{slug}.yaml"
+    html = render("record.html", r=site.build_record(path, yaml.safe_load(path.read_text())))
+    url = f"https://culturebotai.github.io/PathwayMech/pages/records/{page}.html"
+    assert f'href="{url}">{identifier}</a>' in html
+
+
+@pytest.mark.parametrize(("basis", "expected"), [
+    ("SAME_INCHIKEY", "same inchikey"),
+    ("SAME_MIBIG_PRODUCT: MIBiG:BGC0002072, linearmycin C. Taxon NCBITaxon:465541.",
+     "same mibig product: MIBiG:BGC0002072, linearmycin C. Taxon NCBITaxon:465541."),
+    ("SAME_TERMINAL_PRODUCT_INCHIKEY: CHEBI:58515 in ChEBI, gene_A.",
+     "same terminal product inchikey: CHEBI:58515 in ChEBI, gene_A."),
+    ("Free text: Keep_A <B>", "Free text: Keep_A &lt;B&gt;"),
+    ("KEGG_PATHWAY:map00010 corroborated by ID_A.", "KEGG_PATHWAY:map00010 corroborated by ID_A."),
+    ("SAME_INCHIKEY_EXTENDED", "SAME_INCHIKEY_EXTENDED"),
+])
+def test_related_basis_text_preserves_the_note(basis, expected):
+    link = {"corpus": "PathwayMech", "identifier": "MIBiG:BGC0002072",
+            "relation": "BIOSYNTHESIZED_BY", "basis": basis}
+    html = render("record.html", r=record({"identifier": "CHEBI:1", "related_records": [link]}))
+    assert f"(biosynthesized by, {expected})" in html
+
+
+@pytest.mark.parametrize(("slug", "aid", "targets"), [
+    ("alkaloids/ergocryptine", 540253, ["NP_002256", "NP_005692", "NP_006316"]),
+    ("amino_acids_and_peptides/desferrioxamine-e", 492957, ["NP_417296", "NP_417297", "NP_417299"]),
+    ("alkaloids/biotin", 1671197, ["AAV41877", None]),
+])
+def test_bioactivity_distinguishes_ungrounded_from_missing_targets(slug, aid, targets):
+    path = site.CORPUS_DIR / f"{slug}.yaml"
+    built = site.build_record(path, yaml.safe_load(path.read_text()))
+    rows = [b for b in built["bioactivities"] if b["reference"] == f"pubchem.aid:{aid}"]
+    expected = [f"{t} (ungrounded)" if t else "Not recorded" for t in targets]
+    assert sorted(b["target"] for b in rows) == sorted(expected)
+    html = render("record.html", r=built)
+    for value in expected:
+        assert f'<td class="mono">{value}</td>' in html
+
+
+def test_bioactivity_keeps_grounded_target_and_original_notes():
+    note = ("Target accession 2HDS_A was left ungrounded because PubChem did not provide "
+            "a UniProtKB accession.")
+    evidence = [{"reference": "pubchem.aid:1", "notes": note}]
+    observations = [{"evidence": evidence}, {"evidence": evidence, "target_enzyme": "UniProtKB:P00519"}]
+    before = deepcopy(observations)
+    rows = record({"identifier": "CHEBI:1", "bioactivities": observations})["bioactivities"]
+    assert [row["target"] for row in rows] == ["2HDS_A (ungrounded)", "UniProtKB:P00519"]
+    assert observations == before
+
+
+@pytest.mark.parametrize(("producer", "route"), [
+    ({"taxon_id": "NCBITaxon:562", "taxon_label": "Escherichia coli"}, "taxon.html?id=NCBITaxon:562"),
+    ({"taxon_label": "A & B"}, "browse.html?q=A%20%26%20B"),
+])
+def test_taxon_handoff_uses_published_record_or_label_search(producer, route):
+    view = record({"identifier": "CHEBI:1", "producer_organisms": [producer]})
+    html = render("record.html", r=view)
+    assert f'href="https://culturebotai.github.io/TaxonMech/pages/{route}"' in html
+    assert "TaxonMech/browse.html" not in html
+    if "taxon_id" not in producer:
+        assert "TaxonMech: A &amp; B &nearr;" in html

@@ -214,7 +214,7 @@ by the corpus tests.</p>
 <h2>Elsewhere in the fleet</h2>
 <ul>{% for link in r.related %}
 <li>{{ link.corpus }} — {% if link.url %}<a class="mono" href="{{ link.url }}">{{ link.identifier }}</a>{% else %}<span class="mono">{{ link.identifier }}</span>{% endif %}
-    ({{ link.relation|lower|replace('_',' ') }}, {{ link.basis|lower|replace('_',' ') }})</li>
+    ({{ link.relation|lower|replace('_',' ') }}, {{ link.basis_label }})</li>
 {% endfor %}</ul>
 {% endif %}
 
@@ -223,7 +223,12 @@ by the corpus tests.</p>
   <a class="tag" href="https://culturebotai.github.io/AntibioticMech/pages/browse.html?q={{ (r.structure.standard_inchi_key or r.label) | urlencode }}">AntibioticMech ({{ r.label }}) &nearr;</a>
   <a class="tag" href="https://culturebotai.github.io/MediaIngredientMech/app/?search={{ r.identifier | urlencode }}">MediaIngredientMech ({{ r.identifier }}) &nearr;</a>
   {% for p in r.producers[:4] %}
-  <a class="tag" href="https://culturebotai.github.io/TaxonMech/browse.html?q={{ (p.taxon_id or p.taxon_label) | urlencode }}">TaxonMech: {{ p.taxon_label }} ({{ p.taxon_id }}) &nearr;</a>
+  {% if p.published_in_taxonmech %}
+  <a class="tag" href="https://culturebotai.github.io/TaxonMech/pages/taxon.html?id={{ p.taxon_id|urlencode|replace('%3A', ':') }}">TaxonMech: {% if p.taxon_label %}{{ p.taxon_label }} ({{ p.taxon_id }}){% else %}{{ p.taxon_id }}{% endif %} &nearr;</a>
+  {% elif p.taxon_label or p.taxon_id %}
+  {% set query = p.taxon_label or p.taxon_id %}
+  <a class="tag" href="https://culturebotai.github.io/TaxonMech/pages/browse.html?q={{ query|urlencode }}">Search TaxonMech: {{ query }} &nearr;</a>
+  {% endif %}
   {% endfor %}
   {% for c in r.clusters[:3] %}
   <a class="tag" href="https://culturebotai.github.io/PathwayMech/browse.html?q={{ c.accession | urlencode }}">PathwayMech ({{ c.accession }}) &nearr;</a>

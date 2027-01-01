@@ -208,24 +208,14 @@ worklist *args:
 review-queue *args:
     uv run python scripts/curation_worklist.py --review-records --limit 0 {{args}}
 
-# Show the documents that WOULD be embedded, and their size distribution. Free.
-embed-dry:
-    python3 scripts/embed_records.py --dry-run
-
-# Embed ONE small batch end to end — the canary before the full run.
-embed-canary *args:
-    python3 scripts/embed_records.py --limit 20 {{args}}
-
-# Text-embed every record with a local model. Runs on system python so torch
-# stays out of the core install; ~1 min for the corpus on Apple-Silicon MPS.
-# Writes data/embeddings/ (vectors gitignored, rebuildable).
+# Retired. The historical text map remains viewable with just render.
 embed *args:
-    python3 scripts/embed_records.py {{args}}
+    @echo 'Legacy text-map generation is retired. Use the shared locked text-map pipeline (scripts/embedding_pipeline.py). See docs/agents/tooling.md for prerequisites.' >&2
+    @exit 1
 
-# Project the embeddings to 2-D -> data/embeddings/corpus_map.json (committed).
-# Run `just render` afterwards to rebuild pages/map.html from it.
-embed-map *args:
-    python3 scripts/embed_map.py {{args}}
+alias embed-dry := embed
+alias embed-canary := embed
+alias embed-map := embed
 
 # Recompute the structure-only chemical embedding, then publish it. Needs the
 # chemical-map extra (RDKit, UMAP); `just render` alone does not.
