@@ -26,6 +26,8 @@
 </p>
 {% if r.grounding_note %}<div class="note"><strong>Grounding review:</strong> {{ r.grounding_note|autolink }}</div>{% endif %}
 <details class="status-legend"><summary>What these status tags mean</summary>
+{% set status_meaning = (status_meanings or {}).get(r.curation_status) %}
+{% if status_meaning %}<p>This record is <strong>{{ r.curation_status }}</strong>: “{{ status_meaning }}” (the schema's <a href="{{ root }}schema.html#enum-CurationStatusEnum">definition</a>).</p>{% endif %}
 <p>Curation status describes a workflow state. SEEDED means the record entered through the source-seeding workflow; it does not imply that no later curation occurred. PROPOSED marks an addition awaiting review; REVIEWED records curator sign-off on identity, structure, filing class and producer claims; DEPRECATED retains a superseded or out-of-scope record. These are workflow decisions, not independently verified human review. Agent-assisted contributions may appear in the <a href="#curation-history">curation history</a> below and the <a href="https://github.com/CultureBotAI/NaturalProductMech/commits/main/{{ r.record_path }}">record history</a>.</p>
 <p>Grounding describes the identifier mapping: EXACT uses an ontology identity asserted by the source; MINTED keeps a local identifier when no defensible ontology identity is available; REVIEW_NEEDED flags an exact structure whose ontology identity needs adjudication. The grounding note retains any unresolved alternatives. These tags do not establish the strength of producer or activity evidence.</p>
 </details>

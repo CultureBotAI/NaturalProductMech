@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import html
 import re
+from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from markupsafe import escape
 
 from tests.test_render_pages import REPO_ROOT
 from tests.test_render_pages import render_pages as site
@@ -504,6 +506,8 @@ def test_a_record_page_does_not_change_when_another_record_does(tmp_path, monkey
     curated = record("CHEBI:2", "curated", "CCCCCCCCCCCCCC-DDDDDDDDDD-N", "2026-09-11T05:54:08Z")
     write(untouched, "untouched")
     write(curated, "curated")
+    schema = site.schema_reference()  # read from the real schema, before the root moves
+    monkeypatch.setattr(site, "schema_reference", lambda: schema)
     monkeypatch.setattr(site, "REPO_ROOT", tmp_path)
     monkeypatch.setattr(site, "CORPUS_DIR", corpus)
     monkeypatch.setattr(site, "CHEMICAL_MAP_ARTIFACT", tmp_path / "no-chemical-map.json")
@@ -530,6 +534,65 @@ def test_a_record_page_does_not_change_when_another_record_does(tmp_path, monkey
 
 
 # ---------------------------------------------------------------------------
+# schema_docs: readable documentation generated from the schema
+# ---------------------------------------------------------------------------
+
+def test_schema_page_documents_every_class_slot_and_enum_value():
+    from linkml_runtime.utils.schemaview import SchemaView
+
+    schema_view = SchemaView(str(site.SCHEMA_PATH))
+    text = page("schema.html")
+    for name in schema_view.all_classes():
+        assert f'id="class-{name}"' in text, name
+        for slot in schema_view.class_induced_slots(name):
+            assert f'id="class-{name}-{slot.name}"' in text, (name, slot.name)
+    for name, enum in schema_view.all_enums().items():
+        section = between(text, f'id="enum-{name}"', "</section>")
+        for value in enum.permissible_values or {}:
+            assert f'<dt class="mono">{escape(value)}' in section, (name, value)
+    for rel in ["index.html", "alkaloids/anisomycin.html", "404.html"]:
+        nav = between(page(rel), '<nav aria-label="Main navigation">', "</nav>")
+        assert any(h.endswith("schema.html") for h in hrefs(nav)), rel
+    downloads = between(page("index.html"), 'id="downloads"', '<p class="sub">Generated')
+    assert "schema.html" in hrefs(downloads)
+
+
+# ---------------------------------------------------------------------------
+# skip_link: the first tab stop on every page type skips to the content
+# ---------------------------------------------------------------------------
+
+class FirstFocusable(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.first = None
+        self.ids = {}
+        self.in_body = False
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if "id" in attrs:
+            self.ids[attrs["id"]] = (tag, attrs)
+        if tag == "body":
+            self.in_body = True
+        focusable = ((tag == "a" and "href" in attrs) or tag in {"button", "input", "select",
+                                                                 "textarea", "summary"}
+                     or attrs.get("tabindex", "-1") != "-1")
+        if self.in_body and focusable and self.first is None:
+            self.first = (tag, attrs)
+
+
+@pytest.mark.parametrize("rel", ["index.html", "browse.html", "alkaloids/index.html",
+                                 "alkaloids/anisomycin.html", "map.html", "chemical-map.html",
+                                 "sequence-map.html", "schema.html", "404.html"])
+def test_first_tab_stop_skips_to_main_content(rel):
+    parsed = FirstFocusable()
+    parsed.feed(page(rel))
+    tag, attrs = parsed.first
+    assert (tag, attrs.get("href"), attrs.get("class")) == ("a", "#main-content", "skip-link")
+    assert parsed.ids["main-content"][0] == "main"
+
+
+# ---------------------------------------------------------------------------
 # feedback_route: every record page reports a problem with that record
 # ---------------------------------------------------------------------------
 
@@ -549,6 +612,41 @@ def test_record_page_report_route_names_the_record_and_its_page():
 
 
 # ---------------------------------------------------------------------------
+# curation_notice: how records are produced, in the repository's own words
+# ---------------------------------------------------------------------------
+
+def test_landing_says_how_records_are_produced_in_the_repositorys_words(loaded):
+    readme = " ".join((REPO_ROOT / "README.md").read_text(encoding="utf-8").split())
+    assert " ".join(site.PRODUCTION_QUOTE.split()) in readme
+    landing = page("index.html")
+    notice = between(landing, 'id="curation"', "<h2>What the corpus holds")
+    quoted = html.unescape(re.sub(r"<[^>]+>", "", between(notice, "<blockquote", "</blockquote>")))
+    assert " ".join(site.PRODUCTION_QUOTE.replace("`", "").split()) in " ".join(quoted.split())
+    statuses = site.enum_values(site.schema_reference(), "CurationStatusEnum")
+    counts = {}
+    for _path, doc in loaded:
+        counts[doc.get("curation_status")] = counts.get(doc.get("curation_status"), 0) + 1
+    for status in statuses:
+        row = (f'<tr><td class="mono">{status["text"]}</td><td>{counts.get(status["text"], 0)}</td>'
+               f'<td>{escape(status["description"])}</td></tr>')
+        assert row in notice, status["text"]
+    # Never a claim of human review the records' history does not show.
+    assert re.findall(r"[^.]*\bhuman\b[^.]*", html.unescape(re.sub(r"<[^>]+>", "", notice))) == [
+        "\nThese are workflow decisions, not independently verified human review"]
+    assert "seed_from_sources" in notice and "llm_assisted" in notice
+
+
+def test_record_page_quotes_the_schema_meaning_of_its_status():
+    meanings = {"SEEDED": "Written from the committed inventories; no curator sign-off yet."}
+    rendered = render_record(view({"identifier": "CHEBI:1", "curation_status": "SEEDED"}),
+                             status_meanings=meanings)
+    legend = between(rendered, '<details class="status-legend">', "</details>")
+    assert ("This record is <strong>SEEDED</strong>: “Written from the committed inventories; "
+            "no curator sign-off yet.”") in legend
+    assert "../schema.html#enum-CurationStatusEnum" in hrefs(legend)
+
+
+# ---------------------------------------------------------------------------
 # discussions: open questions carry their status
 # ---------------------------------------------------------------------------
 
@@ -560,3 +658,38 @@ def test_open_questions_show_their_status():
     section = between(rendered, "<h2>Open questions", 'id="curation-history"')
     assert '<strong>curator-open</strong> <span class="tag">OPEN</span>' in section
     assert "curation todo" in section and "settled" not in section
+
+
+# ---------------------------------------------------------------------------
+# responsive: nothing forces a phone-width page to scroll sideways
+# ---------------------------------------------------------------------------
+
+def test_sibling_tags_wrap_and_wide_tables_scroll_inside_named_regions():
+    css = (site.TEMPLATES_DIR / "style.css").read_text(encoding="utf-8")
+    rule = between(css, ".cross-mech-links a.tag {", "}")
+    assert "white-space: normal;" in rule and "overflow-wrap: anywhere;" in rule
+    # A bare 1fr column grows to its widest content: an opened table then
+    # widens the page at 390 px instead of scrolling inside its region.
+    assert not re.search(r"grid-template-columns:\s*1fr\b", css)
+    for rel in ["index.html", "alkaloids/index.html", "alkaloids/anisomycin.html",
+                "polyketides/daunorubicin.html", "schema.html", "map.html"]:
+        text = page(rel)
+        regions = re.findall(r'<div class="scroll"[^>]*>', text)
+        assert regions, rel
+        for region in regions:
+            assert re.fullmatch(r'<div class="scroll" role="region" tabindex="0" aria-label="[^"]+">',
+                                region), (rel, region)
+        assert 'height="auto"' not in text, rel
+
+
+def test_landing_search_promises_only_what_browse_searches():
+    placeholder = re.search(r'class="hero-search".*?placeholder="([^"]*)"', page("index.html"), re.S)
+    assert placeholder and "producer" not in placeholder.group(1).lower()
+
+
+def test_publication_root_404_recovers_from_any_depth():
+    assert page("404.html") == (REPO_ROOT / "404.html").read_text()
+    links = hrefs(page("404.html"))
+    assert "#main-content" in links
+    assert site.SITE_BASE + "browse.html" in links
+    assert all(link.startswith(("https://", "#")) for link in links)

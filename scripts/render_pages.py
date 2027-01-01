@@ -809,6 +809,117 @@ def corpus_as_of(records: list[tuple[Path, dict[str, Any]]]) -> str:
                          for event in doc.get("curation_history") or []])
 
 
+#: How the corpus is produced, quoted from README.md's status section rather
+#: than paraphrased, so the site never claims more about curation than the
+#: repository does. A test holds the quote to the README.
+PRODUCTION_QUOTE = (
+    "The corpus reproduces offline from committed inventories: MIBiG (structures, "
+    "producers, gene clusters), ChEBI (grounding, origins), LOTUS and CyanoMetDB "
+    "(cited occurrences), NCBI Taxonomy (name resolution), NPClassifier (the filing "
+    "pathway), PubChem BioAssay and BindingDB (measured activities and targets), and "
+    "AntibioticMech (antimicrobial classification and cross-corpus links). Every "
+    "record remains `SEEDED` until a curator signs off identity, structure, filing "
+    "class, and producer claims; partial `biosynthetic_pathway` and `causal_graphs` "
+    "curation is now underway."
+)
+
+
+def curation_summary(records: list[tuple[Path, dict[str, Any]]],
+                     statuses: list[dict[str, str]]) -> dict[str, Any]:
+    """What the records themselves say about how they were produced.
+
+    Every status the schema defines, with its definition and how many records
+    carry it, and every curator named in a curation event with its event count.
+    Curators are listed as the records name them, never classified here.
+    """
+    by_status = Counter(doc.get("curation_status") for _, doc in records)
+    curators: Counter[str] = Counter()
+    llm_assisted = 0
+    for _, doc in records:
+        for event in doc.get("curation_history") or []:
+            if isinstance(event, dict):
+                curators[str(event.get("curator") or "unrecorded")] += 1
+                llm_assisted += 1 if event.get("llm_assisted") else 0
+    return {
+        "statuses": [{**status, "count": by_status.get(status["text"], 0)} for status in statuses],
+        "curators": sorted(curators.items(), key=lambda item: (-item[1], item[0])),
+        "events": sum(curators.values()),
+        "llm_assisted": llm_assisted,
+    }
+
+
+def schema_reference(schema_path: Path = SCHEMA_PATH, project_root: Path = REPO_ROOT) -> dict[str, Any]:
+    """Readable documentation of the record schema, read from the schema itself.
+
+    The site linked only the raw YAML. This is what LinkML resolves instead:
+    every class with its induced slots (imports and slot usage applied) and
+    every enum with its permissible values, in the schema's own declaration
+    order and with no clock, so an unchanged schema renders byte-identically
+    under `--check`.
+    """
+    from linkml_runtime.utils.schemaview import SchemaView
+
+    view = SchemaView(str(schema_path))
+    view.imports_closure()
+    module_file = {}
+    for name, schema in view.schema_map.items():
+        source = schema_path.parent / f"{name}.yaml"
+        if source.exists():
+            module_file[schema.id] = source.relative_to(project_root).as_posix()
+    classes = view.all_classes()
+    enums = view.all_enums()
+    local = list(view.all_classes(imports=False))
+    ordered = local + [name for name in classes if name not in local]
+
+    def range_kind(name: str | None) -> str:
+        if name in classes:
+            return "class"
+        if name in enums:
+            return "enum"
+        return "type"
+
+    def slot_row(slot: Any) -> dict[str, Any]:
+        names = [alt.range for alt in (slot.any_of or slot.exactly_one_of or []) if alt.range]
+        ranges = names or [slot.range or view.schema.default_range or "string"]
+        return {
+            "name": slot.name,
+            "ranges": [{"name": name, "kind": range_kind(name)} for name in ranges],
+            "required": bool(slot.required or slot.identifier),
+            "multivalued": bool(slot.multivalued),
+            "identifier": bool(slot.identifier),
+            "pattern": slot.pattern or "",
+            "description": slot.description or "",
+        }
+
+    return {
+        "title": view.schema.title or view.schema.name,
+        "description": view.schema.description or "",
+        "license": view.schema.license or "",
+        "source": schema_path.relative_to(project_root).as_posix(),
+        "modules": sorted(set(module_file.values())),
+        "classes": [{
+            "name": name,
+            "description": classes[name].description or "",
+            "is_a": classes[name].is_a or "",
+            "source": module_file.get(classes[name].from_schema, ""),
+            "slots": [slot_row(slot) for slot in view.class_induced_slots(name)],
+        } for name in ordered],
+        "enums": [{
+            "name": name,
+            "description": enum.description or "",
+            "source": module_file.get(enum.from_schema, ""),
+            "permissible": [{"text": text, "description": value.description or "",
+                             "meaning": value.meaning or ""}
+                            for text, value in (enum.permissible_values or {}).items()],
+        } for name, enum in enums.items()],
+    }
+
+
+def enum_values(schema: dict[str, Any], name: str) -> list[dict[str, str]]:
+    """An enum's permissible values with their descriptions, as the schema states them."""
+    return next((enum["permissible"] for enum in schema["enums"] if enum["name"] == name), [])
+
+
 def build(out_dir: Path) -> tuple[int, int]:
     facet_assets = TEMPLATES_DIR.parent / "claw_facets"
     verify(facet_assets)
@@ -823,6 +934,9 @@ def build(out_dir: Path) -> tuple[int, int]:
     # curation commit, and every concurrent record PR would conflict on them;
     # a record page states when its own record last changed instead.
     common = {"build_provenance": provenance, "corpus_as_of": corpus_as_of(records)}
+    schema = schema_reference()
+    statuses = enum_values(schema, "CurationStatusEnum")
+    status_meanings = {value["text"]: value["description"] for value in statuses}
     by_pathway: dict[str, list[dict[str, Any]]] = {}
     coverage: Counter[str] = Counter()
     producer_claims = causal_claims = occurrence_records = 0
@@ -899,10 +1013,14 @@ def build(out_dir: Path) -> tuple[int, int]:
         generated_on=gen_on,
         stats={"producer_claims": producer_claims, "causal": causal_claims,
                "occurrence_records": occurrence_records},
+        production_quote=PRODUCTION_QUOTE,
+        curation=curation_summary(records, statuses),
         **common,
     ), encoding="utf-8")
     (out_dir / "browse.html").write_text(env.get_template("browse.html").render(
         root="", total=len(records), pathways=pathways, **common), encoding="utf-8")
+    (out_dir / "schema.html").write_text(env.get_template("schema.html").render(
+        root="", schema=schema, repo_url=REPO_URL, **common), encoding="utf-8")
     (out_dir / "404.html").write_text(env.get_template("not_found.html").render(
         root=SITE_BASE), encoding="utf-8")
 
@@ -974,7 +1092,8 @@ def build(out_dir: Path) -> tuple[int, int]:
             ), encoding="utf-8")
         for record in pathway["records"]:
             (directory / f"{record['slug']}.html").write_text(
-                record_template.render(root="../", r=record, own_pages=href_by_identifier),
+                record_template.render(root="../", r=record, own_pages=href_by_identifier,
+                                       status_meanings=status_meanings),
                 encoding="utf-8")
             written += 1
     return written, len(pathways)
