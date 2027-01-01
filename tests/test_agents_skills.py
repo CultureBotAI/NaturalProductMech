@@ -48,6 +48,14 @@ def test_agents_skills_symlink_exposes_claude_skills() -> None:
     assert "read-only" in review_text.lower()
 
 
+def test_agent_guide_covers_the_local_skills() -> None:
+    guide = AGENTS_MD.read_text(encoding="utf-8")
+    skills = guide.split("## Skills\n", 1)[1].split("\n## ", 1)[0]
+    listed = set(re.findall(r"^- `([^`]+)`", skills, re.MULTILINE))
+    listed.update(re.findall(r"\.claude/skills/([^/]+)/SKILL\.md", skills))
+    assert listed == {p.parent.name for p in CLAUDE_SKILLS.glob("*/SKILL.md")}
+
+
 def test_agent_guide_keeps_protein_evidence_and_verification_in_view() -> None:
     guide = AGENTS_MD.read_text(encoding="utf-8")
     assert len(guide.splitlines()) < 200
