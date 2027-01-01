@@ -36,8 +36,9 @@ def test_bioactivity_dedup_requires_full_source_equality():
     assert 'different condition' in html
 
 
-def test_staurosporine_pairs_keep_their_different_target_scope():
-    path = REPO_ROOT / 'data/natural_products/alkaloids/staurosporine-2.yaml'
+def test_emodin_pairs_keep_their_different_target_scope():
+    # Same three assays as the historical staurosporine pairs, on an exact owner.
+    path = REPO_ROOT / 'data/natural_products/polyketides/emodin.yaml'
     doc = yaml.safe_load(path.read_text())
     built = site.build_record(path, doc)
     for aid in (1963315, 1963316, 1963317):

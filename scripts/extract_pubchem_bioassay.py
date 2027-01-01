@@ -48,6 +48,10 @@ from pathlib import Path
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT / "src"))
+
+from naturalproductmech.pubchem import compound_keys  # noqa: E402
+
 RAW_DIR = REPO_ROOT / "data" / "raw"
 CORPUS_DIR = REPO_ROOT / "data" / "natural_products"
 MANIFEST_PATH = RAW_DIR / "MANIFEST.yaml"
@@ -80,13 +84,8 @@ def sha256_of(path: Path) -> str:
 
 
 def cid_to_key() -> dict[str, str]:
-    """PubChem CID -> Standard InChIKey, from the corpus's own cross-references.
-
-    Read from the records rather than an inventory because the xrefs are what
-    the seeder actually wrote, so this queries exactly the compounds the corpus
-    claims a PubChem identity for.
-    Raw owner YAML is sufficient: this reads chemical identity, not mechanisms.
-    """
+    """Keep only the owner whose entire key matches the PubChem property."""
+    verified = compound_keys()
     mapping: dict[str, str] = {}
     for path in sorted(CORPUS_DIR.rglob("*.yaml")):
         doc = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -97,7 +96,9 @@ def cid_to_key() -> dict[str, str]:
             continue
         for xref in doc.get("xrefs") or []:
             if xref.startswith("pubchem:"):
-                mapping.setdefault(xref.split(":", 1)[1], key)
+                cid = xref.removeprefix("pubchem:")
+                if verified.get(cid) == key:
+                    mapping[cid] = key
     return mapping
 
 
@@ -249,7 +250,8 @@ def main() -> int:
     mapping = cid_to_key()
     inventory_path = RAW_DIR / INVENTORY_NAME
     existing = read_inventory(inventory_path)
-    done = {row["cid"] for row in existing}
+    # A historical row stamped with a different key cannot complete this pair.
+    done = {r["cid"] for r in existing if mapping.get(r["cid"]) == r["standard_inchi_key"]}
     todo = [cid for cid in sorted(mapping) if cid not in done]
 
     print(f"corpus CIDs to query : {len(mapping)}", file=sys.stderr)
