@@ -176,11 +176,41 @@ def search_identifiers(doc: dict[str, Any]) -> list[str]:
         *(s.get("source_id") for s in doc.get("source_concepts") or [])])))
 
 
-@lru_cache(maxsize=1)
-def antibiotic_routes() -> dict[str, list[dict[str, str]]]:
-    """Use the target's routes in the already pinned structure-join inventory."""
+# --- sibling Mechs -------------------------------------------------------------
+#: The sibling routes a page may use, each verified live on 2026-10-25 (HTTP 200,
+#: and the query restored into the sibling's search with a filtered count).
+#: A guessed route is how every Explore-across-X-Mech tag came to 404; the
+#: tests hold every emitted sibling URL to these prefixes.
+SIBLING_SEARCH = {
+    "AntibioticMech": "https://culturebotai.github.io/AntibioticMech/pages/browse.html?q=",
+    "MediaIngredientMech": "https://culturebotai.github.io/MediaIngredientMech/browser.html?q=",
+    "PathwayMech": "https://culturebotai.github.io/PathwayMech/pages/browse.html?q=",
+}
+#: TaxonMech opens only verified, published taxa. PathwayMech names a record page after its
+#: identifier; AntibioticMech files a record under its class directory.
+TAXONMECH_TAXON = "https://culturebotai.github.io/TaxonMech/pages/taxon.html?id="
+PATHWAYMECH_RECORDS = "https://culturebotai.github.io/PathwayMech/pages/records/"
+ANTIBIOTICMECH_PAGES = "https://culturebotai.github.io/AntibioticMech/pages/"
+#: AntibioticMech's class -> directory map, as its scripts/seed_from_sources.py
+#: CLASS_DIRS states it at the pinned corpus commit (conf/sibling_pins.yaml).
+#: Not the lowercased class name: ANTIMICROBIAL_UNSPECIFIED is filed under
+#: unspecified/, and lowercasing sent all 50 of those links to a 404 (#986).
+ANTIBIOTICMECH_CLASS_DIRS = {
+    "ANTIBACTERIAL": "antibacterial",
+    "ANTIMYCOBACTERIAL": "antimycobacterial",
+    "ANTIFUNGAL": "antifungal",
+    "ANTIPROTOZOAL": "antiprotozoal",
+    "ANTIVIRAL": "antiviral",
+    "BIOCIDE": "biocide",
+    "ANTIMICROBIAL_UNSPECIFIED": "unspecified",
+    "OTHER": "other",
+}
+_NCBI_TAXON = re.compile(r"NCBITaxon:[0-9]+")
+
+
+def _pinned_rows(name: str) -> dict[str, list[dict[str, str]]]:
     result: dict[str, list[dict[str, str]]] = {}
-    source = REPO_ROOT / "data/raw/antibioticmech_inchikeys.tsv"
+    source = REPO_ROOT / "data" / "raw" / name
     if source.exists():
         with source.open(encoding="utf-8", newline="") as stream:
             for row in csv.DictReader(stream, delimiter="\t"):
@@ -188,27 +218,51 @@ def antibiotic_routes() -> dict[str, list[dict[str, str]]]:
     return result
 
 
+@lru_cache(maxsize=1)
+def antibiotic_routes() -> dict[str, list[dict[str, str]]]:
+    """Use the target's routes in the already pinned structure-join inventory."""
+    return _pinned_rows("antibioticmech_inchikeys.tsv")
+
+
+@lru_cache(maxsize=1)
+def pathway_routes() -> dict[str, list[dict[str, str]]]:
+    """The PathwayMech records the pinned product inventory names."""
+    return _pinned_rows("pathwaymech_products.tsv")
+
+
+def _pinned(rows: list[dict[str, str]], link: dict[str, Any], structure: dict[str, Any]) -> list:
+    """Rows for this exact structure at the link's pinned sibling commit."""
+    return [r for r in rows
+            if r["standard_inchi_key"] == structure.get("standard_inchi_key")
+            and r["corpus_commit"].startswith(link.get("source_version") or "")]
+
+
 def related_link(link: dict[str, Any], structure: dict[str, Any]) -> dict[str, Any]:
+    """A sibling record link, given a URL only where the pinned inventory proves it.
+
+    The URL comes from the sibling's own route for the exact structure at the
+    pinned commit, never from the identifier alone; without that proof the
+    entry stays text.
+    """
     result = dict(link)
     token, separator, note = (link.get("basis") or "").partition(":")
     if token in {"SAME_INCHIKEY", "SAME_MIBIG_PRODUCT", "SAME_TERMINAL_PRODUCT_INCHIKEY"}:
         token = token.lower().replace("_", " ")
     result["basis_label"] = token + separator + note
     if link.get("corpus") == "AntibioticMech":
-        rows = [r for r in antibiotic_routes().get(link.get("identifier"), [])
-                if r["standard_inchi_key"] == structure.get("standard_inchi_key")
-                and r["corpus_commit"].startswith(link.get("source_version") or "")]
-        routes = {(r["antimicrobial_class"].lower(), r["slug"]) for r in rows}
+        rows = _pinned(antibiotic_routes().get(link.get("identifier"), []), link, structure)
+        routes = {(ANTIBIOTICMECH_CLASS_DIRS.get(r["antimicrobial_class"]), r["slug"]) for r in rows}
         if len(routes) == 1:
             category, slug = next(iter(routes))
-            # AntibioticMech files this class under a shorter directory name.
-            if category == "antimicrobial_unspecified":
-                category = "unspecified"
-            result["url"] = ("https://culturebotai.github.io/AntibioticMech/pages/"
-                             f"{quote(category, safe='')}/{quote(slug, safe='')}.html")
-    elif link.get("corpus") == "PathwayMech" and link.get("identifier"):
-        page = quote(link["identifier"].replace(":", "_"), safe="")
-        result["url"] = f"https://culturebotai.github.io/PathwayMech/pages/records/{page}.html"
+            if category:
+                result["url"] = (f"{ANTIBIOTICMECH_PAGES}"
+                                 f"{quote(category, safe='')}/{quote(slug, safe='')}.html")
+    elif link.get("corpus") == "PathwayMech":
+        if _pinned(pathway_routes().get(link.get("identifier"), []), link, structure):
+            # PathwayMech names a record page after its identifier, with ':'
+            # and '/' replaced by '_' (#987).
+            page = str(link["identifier"]).replace(":", "_").replace("/", "_")
+            result["url"] = f"{PATHWAYMECH_RECORDS}{quote(page, safe='')}.html"
     return result
 
 
@@ -228,12 +282,48 @@ def bioactivity_target(observation: dict[str, Any]) -> str:
     return "Not recorded"
 
 
+def sibling_links(doc: dict[str, Any], producers: list[dict[str, Any]],
+                  clusters: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """The record's hand-offs to sibling Mechs, each on a verified route.
+
+    AntibioticMech is searched by the Standard InChIKey, which its browse
+    indexes. MediaIngredientMech is searched only for a ChEBI identity, the
+    identifier its browser matches; no sibling can answer this corpus's minted
+    identifiers, so those records get no MediaIngredientMech search. A producer
+    taxon opens TaxonMech's taxon route, and a gene cluster is searched in
+    PathwayMech by its MIBiG accession, which PathwayMech's browse indexes.
+    """
+    label = doc.get("label", "")
+    identifier = doc["identifier"]
+    links = []
+    inchi_key = (doc.get("chemical_structure") or {}).get("standard_inchi_key")
+    if inchi_key:
+        links.append({"text": f"AntibioticMech ({label})",
+                      "url": SIBLING_SEARCH["AntibioticMech"] + quote(inchi_key, safe="")})
+    if identifier.startswith("CHEBI:"):
+        links.append({"text": f"MediaIngredientMech ({identifier})",
+                      "url": SIBLING_SEARCH["MediaIngredientMech"] + quote(identifier, safe="")})
+    taxa: dict[str, str] = {}
+    for producer in producers:
+        taxon = producer.get("taxon_id") or ""
+        if _NCBI_TAXON.fullmatch(taxon) and taxon in taxonmech_published_ids():
+            taxa.setdefault(taxon, producer.get("taxon_label") or "")
+    for taxon, taxon_label in list(taxa.items())[:4]:
+        name = f"{taxon_label} ({taxon})" if taxon_label else taxon
+        links.append({"text": f"TaxonMech: {name}", "url": TAXONMECH_TAXON + taxon})
+    accessions = dict.fromkeys(c["accession"] for c in clusters if c.get("accession"))
+    for accession in list(accessions)[:3]:
+        local = str(accession).split(":", 1)[-1]
+        links.append({"text": f"PathwayMech ({accession})",
+                      "url": SIBLING_SEARCH["PathwayMech"] + quote(local, safe="")})
+    return links
+
+
 def build_record(path: Path, doc: dict[str, Any]) -> dict[str, Any]:
     filing = doc.get("np_pathway") or "UNCLASSIFIED"
     producers = []
     for p in doc.get("producer_organisms") or []:
         producers.append({**p, "causal": p.get("evidence_basis") in CAUSAL_BASES,
-                          "published_in_taxonmech": p.get("taxon_id") in taxonmech_published_ids(),
                           "evidence": p.get("evidence") or [],
                           "references": list(dict.fromkeys(references(p)))})
     occurrences = []
@@ -312,6 +402,7 @@ def build_record(path: Path, doc: dict[str, Any]) -> dict[str, Any]:
         "bioactivity_total": len(bioactivities),
         "related": [related_link(link, doc.get("chemical_structure") or {})
                     for link in doc.get("related_records") or []],
+        "sibling_links": sibling_links(doc, producers, clusters),
         "discussions": [d for d in doc.get("discussions") or []
                         if (d.get("status") or "OPEN") == "OPEN"],
         "pathway_steps": steps,

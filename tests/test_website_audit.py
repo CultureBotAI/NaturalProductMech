@@ -188,12 +188,13 @@ def test_bioactivity_keeps_grounded_target_and_original_notes():
 
 @pytest.mark.parametrize(("producer", "route"), [
     ({"taxon_id": "NCBITaxon:562", "taxon_label": "Escherichia coli"}, "taxon.html?id=NCBITaxon:562"),
-    ({"taxon_label": "A & B"}, "browse.html?q=A%20%26%20B"),
+    ({"taxon_label": "A & B"}, None),
 ])
-def test_taxon_handoff_uses_published_record_or_label_search(producer, route):
+def test_taxon_handoff_uses_only_a_published_record(producer, route):
     view = record({"identifier": "CHEBI:1", "producer_organisms": [producer]})
     html = render("record.html", r=view)
-    assert f'href="https://culturebotai.github.io/TaxonMech/pages/{route}"' in html
-    assert "TaxonMech/browse.html" not in html
-    if "taxon_id" not in producer:
-        assert "TaxonMech: A &amp; B &nearr;" in html
+    if route:
+        assert f'href="https://culturebotai.github.io/TaxonMech/pages/{route}"' in html
+    else:
+        assert "TaxonMech/" not in html
+        assert "A &amp; B" in html
