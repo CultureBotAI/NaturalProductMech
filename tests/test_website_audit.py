@@ -5,17 +5,16 @@ from copy import deepcopy
 
 import pytest
 import yaml
-from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from tests.test_render_pages import REPO_ROOT
 from tests.test_render_pages import render_pages as site
 
+# Reuse compiled templates across records, as the site builder does.
+_ENV = site.template_environment()
+
 
 def render(name, **context):
-    env = Environment(loader=FileSystemLoader(site.TEMPLATES_DIR),
-                      autoescape=select_autoescape(["html"]))
-    env.globals.update(site.template_context())
-    return env.get_template(name).render(**context)
+    return _ENV.get_template(name).render(**context)
 
 
 def record(doc):

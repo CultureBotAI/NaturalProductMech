@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import csv
 import filecmp
+import hashlib
 import json
 import re
 import shutil
@@ -35,19 +36,23 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
+from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlencode, urlsplit
 
 import yaml
-from jinja2 import Environment, FileSystemLoader, select_autoescape
+from jinja2 import Environment, FileSystemLoader, pass_context, select_autoescape
+from markupsafe import Markup, escape
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TEMPLATES_DIR = REPO_ROOT / "src" / "naturalproductmech" / "templates"
 CORPUS_DIR = REPO_ROOT / "data" / "natural_products"
 PAGES_DIR = REPO_ROOT / "pages"
+SCHEMA_PATH = REPO_ROOT / "src" / "naturalproductmech" / "schema" / "naturalproductmech.yaml"
 SITE_BASE = "https://culturebotai.github.io/NaturalProductMech/pages/"
+REPO_URL = "https://github.com/CultureBotAI/NaturalProductMech"
 CHEMICAL_MAP_ARTIFACT = REPO_ROOT / "data" / "embeddings" / "chemical-structure-map.json"
 
 PATHWAY_TITLES = {
@@ -87,6 +92,247 @@ def taxonmech_published_ids() -> frozenset[str]:
     path = REPO_ROOT / "conf" / "taxonmech_published_ids.txt"
     return frozenset(line for line in path.read_text(encoding="utf-8").splitlines()
                      if line and not line.startswith("#"))
+
+# --- where a displayed identifier leads ---------------------------------------
+#: The public page for each namespace a record page shows, keyed by the prefix
+#: exactly as the corpus spells it, with the local-id shape that page exists
+#: for. Every route was opened in a browser on 2026-10-25; RHEA answers a bot
+#: check before its page. An identifier whose shape does not match is shown as
+#: text rather than sent to a page that does not exist.
+_MIBIG = (r"BGC[0-9]{7}(?:\.[0-9]+)?", "https://mibig.secondarymetabolites.org/go/{}")
+# GenBank accessions (CP011254.1, AUSV01000133.1, AKJ75108.1) and RefSeq-style
+# ones (NZ_CP011254.1, NC_003888.3, WP_011030045.1, GPC_000003970.1). MIBiG
+# writes its own placeholder, MIBIG.BGC0001325.1, for a sequence it holds
+# itself; GenBank has no such record, so that value stays text.
+_NUCCORE = (r"(?:[A-Z]{2,3}_)?[A-Z]{0,6}[0-9]+(?:\.[0-9]+)?", "https://www.ncbi.nlm.nih.gov/nuccore/{}")
+_PROTEIN = (r"(?:[A-Z]{2,3}_)?[A-Z]{0,3}[0-9]+(?:\.[0-9]+)?", "https://www.ncbi.nlm.nih.gov/protein/{}")
+_PUBCHEM_CID = (r"[0-9]+", "https://pubchem.ncbi.nlm.nih.gov/compound/{}")
+RESOLVERS: dict[str, tuple[str, str]] = {
+    "CHEBI": (r"[0-9]+", "http://purl.obolibrary.org/obo/CHEBI_{}"),
+    "chembl": (r"CHEMBL[0-9]+", "https://www.ebi.ac.uk/chembl/explore/compound/{}"),
+    "ComplexPortal": (r"CPX-[0-9]+", "https://www.ebi.ac.uk/complexportal/complex/{}"),
+    "DOI": (r"10\.[0-9]{4,9}/\S+", "https://doi.org/{}"),
+    "EC": (r"[0-9]+(?:\.(?:[0-9]+|n[0-9]+|-)){0,3}", "https://enzyme.expasy.org/EC/{}"),
+    "genbank": _NUCCORE,
+    "GO": (r"[0-9]{7}", "https://www.ebi.ac.uk/QuickGO/term/GO:{}"),
+    # LOTUS identifies a structure by its Wikidata item.
+    "lotus": (r"Q[0-9]+", "https://www.wikidata.org/wiki/{}"),
+    "MIBiG": _MIBIG, "MIBIG": _MIBIG, "mibig": _MIBIG,
+    "NCBI_Nuccore": _NUCCORE,
+    "NCBI_Protein": _PROTEIN, "NCBIProtein": _PROTEIN,
+    "NCBITaxon": (r"[0-9]+", "https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?id={}"),
+    "npatlas": (r"NPA[0-9]+", "https://www.npatlas.org/explore/compounds/{}"),
+    "PDB": (r"[0-9][A-Za-z0-9]{3}", "https://www.rcsb.org/structure/{}"),
+    "PMID": (r"[0-9]+", "https://pubmed.ncbi.nlm.nih.gov/{}/"),
+    # MIBiG's cross-references name PubChem compounds by CID.
+    "pubchem": _PUBCHEM_CID, "pubchem.compound": _PUBCHEM_CID,
+    "pubchem.aid": (r"[0-9]+", "https://pubchem.ncbi.nlm.nih.gov/bioassay/{}"),
+    "RHEA": (r"[0-9]+", "https://www.rhea-db.org/rhea/{}"),
+    "UniProtKB": (r"[A-Z0-9]{6,10}(?:-[0-9]+)?", "https://www.uniprot.org/uniprotkb/{}/entry"),
+}
+#: Namespaces the corpus uses that no page resolves, so they are shown as text:
+#: CyanoMetDB is a downloadable table with no per-compound page, and bioregistry
+#: knows neither it nor this corpus's or AntibioticMech's minted identifiers.
+#: A minted identifier of this corpus links its own record page instead.
+UNRESOLVABLE = frozenset({"antibioticmech", "cyanometdb", "naturalproductmech"})
+LOCAL_PREFIX = "naturalproductmech"
+CURIE = re.compile(r"[A-Za-z][A-Za-z0-9_.-]*:[^\s<>\"'`\\]+")
+_WEB = re.compile(r"(?i)https?://")
+
+
+def _web_url(value: str) -> str | None:
+    """An http(s) URL with a host and no credentials, else None."""
+    if any(ord(char) < 32 or ord(char) == 127 for char in value):
+        return None
+    try:
+        parts = urlsplit(value)
+        _ = parts.port  # rejects a malformed port
+    except ValueError:
+        return None
+    if (parts.scheme.lower() in {"http", "https"} and parts.hostname
+            and parts.username is None and parts.password is None):
+        return value
+    return None
+
+
+def curie_url(value: object) -> str | None:
+    """Where a reader can look up a displayed identifier, or None if nowhere.
+
+    Known namespaces use RESOLVERS, and only for the local-id shape their page
+    exists for. A well-formed identifier of any other prefix falls back to
+    bioregistry.io, which resolves or explains every registered prefix; the
+    namespaces in UNRESOLVABLE stay text. A URL, or an identifier whose local
+    part is one (`url:https://...`, as some references are written), is its
+    own address.
+    """
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if _WEB.match(text):
+        return _web_url(text)
+    if not CURIE.fullmatch(text):
+        return None
+    prefix, local = text.split(":", 1)
+    if _WEB.match(local):
+        return _web_url(local)
+    route = RESOLVERS.get(prefix)
+    if route:
+        shape, template = route
+        if not re.fullmatch(shape, local):
+            return None
+        return template.format(quote(local, safe="/" if prefix == "DOI" else ""))
+    if prefix in UNRESOLVABLE:
+        return None
+    return "https://bioregistry.io/" + quote(text, safe=":/")
+
+
+@pass_context
+def term_link(context: Any, value: object) -> Markup:
+    """A displayed identifier, linked to where a reader can look it up.
+
+    An identifier naming one of this corpus's records opens that record's page,
+    before any external resolver is consulted. On the record's own page its
+    identifier opens what the page is built from instead of reloading it: the
+    ChEBI entry for an exact identity, the source YAML for a minted one.
+    Everything else goes through curie_url(); a value no route accepts is
+    shown as text, never as a link to nowhere.
+    """
+    if value is None or value == "":
+        return Markup("")
+    text = str(value).strip()
+    record = context.get("r")
+    own = record.get("identifier") if isinstance(record, dict) else None
+    pages = context.get("own_pages") or {}
+    if text != own and text in pages:
+        url: str | None = f"{context.get('root') or ''}{pages[text]}"
+    elif text == own and text.startswith(LOCAL_PREFIX + ":") and record.get("record_path"):
+        url = f"{REPO_URL}/blob/main/{quote(record['record_path'])}"
+    else:
+        url = curie_url(text)
+    if url:
+        return Markup('<a href="{}">{}</a>').format(url, text)
+    return escape(text)
+
+
+# Citation tokens inside record prose. URLs come first so that a DOI inside a
+# URL stays part of that URL. Matching runs on the raw text and every piece is
+# escaped on the way out, so record text never becomes markup. A URL or DOI
+# never contains whitespace, angle brackets, quotes, backticks or square
+# brackets, so markup written around one -- `[10.1/x](https://...)`, a DOI in
+# backticks or bold -- ends the token instead of joining it (CultureBotAI/TraitMech#2022).
+_TOKEN_CHARS = r"[^\s<>\"'`\\\[\]]"
+_CITATION = re.compile(
+    rf"(?P<url>\b(?i:https?)://{_TOKEN_CHARS}+)"
+    rf"|(?P<doi>(?:\b(?i:doi)(?::\s?|=|\s))?(?<![\w./])10\.[0-9]{{4,9}}/{_TOKEN_CHARS}+)"
+    r"|(?P<pmid>\b(?i:pmid)(?::\s?|\s)(?P<pmid_number>[0-9]{1,9})\b)"
+    r"|(?P<pmcid>\bPMC[0-9]{4,9}\b)"
+)
+_CLOSERS = {")": "(", "}": "{"}
+
+
+def _trim_token(token: str) -> str:
+    """Cut a token at a closing parenthesis it never opened, then drop the
+    sentence punctuation, emphasis marks and unbalanced closers that end it.
+
+    `(see 10.1016/0005-2744(70)90044-4)` keeps the DOI's own parentheses, and
+    `(https://doi.org/10.1/x)` loses the one that closes the sentence's.
+    """
+    depth = 0
+    for index, char in enumerate(token):
+        depth += {"(": 1, ")": -1}.get(char, 0)
+        if depth < 0:
+            token = token[:index]
+            break
+    while token:
+        last = token[-1]
+        if last in ".,;:!?*" or (last in _CLOSERS
+                                 and token.count(last) > token.count(_CLOSERS[last])):
+            token = token[:-1]
+            continue
+        break
+    return token
+
+
+def _token_url(kind: str, token: str, match: re.Match[str]) -> str | None:
+    if kind == "url":
+        return _web_url(token)
+    if kind == "doi":
+        doi = token[token.index("10."):]
+        return "https://doi.org/" + quote(doi, safe="/") if "/" in doi else None
+    if kind == "pmid":
+        return f"https://pubmed.ncbi.nlm.nih.gov/{match.group('pmid_number')}/"
+    return f"https://pmc.ncbi.nlm.nih.gov/articles/{token}/"
+
+
+def autolink(value: object) -> Markup:
+    """Escape record prose and link the PMID, PMCID, DOI and http(s) URL tokens in it.
+
+    Only the token becomes the anchor and its visible text is unchanged, so a
+    citation in a note, a snippet or a curation event can be followed without
+    the sentence around it being reworded. Applied to record content only:
+    the schema's own descriptions hold identifiers as format examples.
+    """
+    if value is None:
+        return Markup("")
+    if isinstance(value, Markup):
+        return value
+    text = str(value)
+    out: list[str] = []
+    position = scan = 0
+    while match := _CITATION.search(text, scan):
+        kind = match.lastgroup if match.lastgroup != "pmid_number" else "pmid"
+        token = match.group(0)
+        if kind in {"url", "doi"}:
+            token = _trim_token(token)
+        url = _token_url(kind, token, match) if token else None
+        if not url:
+            scan = match.end()
+            continue
+        out.append(escape(text[position:match.start()]))
+        out.append(Markup('<a href="{}">{}</a>').format(url, token))
+        # Resume after the token, not the match: what trimming cut off may hold
+        # the next citation, as in "(https://a.org/x)-(https://b.org/y)".
+        position = scan = match.start() + len(token)
+    out.append(escape(text[position:]))
+    return Markup("").join(out)
+
+
+def reference_link(value: object) -> Markup:
+    """A cited reference or source value, followable.
+
+    A whole identifier or URL (`PMID:…`, `DOI:…`, `pubchem.aid:…`, a link)
+    opens its source; any other text keeps the PMIDs, DOIs and URLs inside it
+    followable and is otherwise shown as written.
+    """
+    if value is None:
+        return Markup("")
+    text = str(value)
+    url = curie_url(text)
+    if url:
+        return Markup('<a href="{}">{}</a>').format(url, text)
+    return autolink(text)
+
+
+def code_spans(value: str) -> Markup:
+    """Markdown-style `code` spans as <code>, everything else escaped."""
+    parts = str(value).split("`")
+    return Markup("").join(Markup("<code>{}</code>").format(part) if index % 2 else escape(part)
+                           for index, part in enumerate(parts))
+
+
+def template_environment() -> Environment:
+    """The renderer's Jinja environment, with the link filters the pages use.
+
+    Tests render templates through this, so a page under test is rendered
+    exactly as `just render` renders it.
+    """
+    env = Environment(loader=FileSystemLoader(str(TEMPLATES_DIR)),
+                      autoescape=select_autoescape(["html"]),
+                      trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True)
+    env.globals.update(template_context())
+    env.filters.update(term_link=term_link, reference_link=reference_link,
+                       autolink=autolink, code_spans=code_spans)
+    return env
 
 
 def corpus_commit() -> str:
@@ -159,13 +405,73 @@ def references(item: dict[str, Any]) -> list[str]:
     ]
 
 
-def pathway_endpoint(item: dict[str, Any], singular: str, plural: str) -> str:
+def pathway_endpoints(item: dict[str, Any], singular: str, plural: str) -> list[str]:
     values = item.get(plural) or []
     if isinstance(values, str):
         values = [values]
     if values:
-        return " + ".join(values)
-    return item.get(singular) or "ungrounded"
+        return list(values)
+    return [item[singular]] if item.get(singular) else []
+
+
+def pathway_endpoint(item: dict[str, Any], singular: str, plural: str) -> str:
+    return " + ".join(pathway_endpoints(item, singular, plural)) or "ungrounded"
+
+
+def _as_utc(value: object) -> datetime | None:
+    """A timezone-aware timestamp in UTC; None for anything else."""
+    if isinstance(value, datetime):
+        moment = value
+    else:
+        try:
+            moment = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    return moment.astimezone(timezone.utc) if moment.tzinfo else None
+
+
+def _stamp(value: object) -> str:
+    """An event timestamp as the record writes it: ISO-8601 UTC, Z-suffixed."""
+    moment = _as_utc(value)
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ") if moment else str(value or "")
+
+
+def curation_history(doc: dict[str, Any]) -> list[dict[str, Any]]:
+    """The record's curation events, newest first, as the record states them.
+
+    A re-seed that changed nothing is recorded each time it ran, so a run of
+    consecutive SEEDED_FROM_SOURCES events with the same curator and the same
+    change note is shown once, with how many there were and when the run began.
+    Nothing else is merged, and nothing is reworded.
+    """
+    runs: list[dict[str, Any]] = []
+    for event in doc.get("curation_history") or []:
+        if not isinstance(event, dict):
+            continue
+        stamp = _stamp(event.get("timestamp"))
+        last = runs[-1] if runs else None
+        if (last and event.get("action") == "SEEDED_FROM_SOURCES"
+                and all(last["event"].get(key) == event.get(key)
+                        for key in ("action", "curator", "changes"))):
+            last["count"] += 1
+            last["timestamp"] = stamp
+            continue
+        runs.append({"event": event, "count": 1, "first": stamp, "timestamp": stamp})
+    return [{**run["event"], "timestamp": run["timestamp"], "first": run["first"],
+             "count": run["count"]} for run in reversed(runs)]
+
+
+def record_href(doc: dict[str, Any], path: Path) -> str:
+    """The record page's path below pages/, as build() writes it."""
+    return f"{str(doc.get('np_pathway') or 'UNCLASSIFIED').lower()}/{slug_of(path)}.html"
+
+
+def source_concept_url(concept: dict[str, Any]) -> str | None:
+    """A source concept's page. MIBiG writes its accessions without a prefix."""
+    source_id = str(concept.get("source_id") or "")
+    if ":" not in source_id and concept.get("source") == "MIBIG":
+        source_id = f"mibig:{source_id}"
+    return curie_url(source_id)
 
 
 def search_identifiers(doc: dict[str, Any]) -> list[str]:
@@ -362,6 +668,8 @@ def build_record(path: Path, doc: dict[str, Any]) -> dict[str, Any]:
             "reference": first_reference(s),
             "substrate_display": pathway_endpoint(s, "substrate", "substrates"),
             "product_display": pathway_endpoint(s, "product", "products"),
+            "substrate_ids": pathway_endpoints(s, "substrate", "substrates"),
+            "product_ids": pathway_endpoints(s, "product", "products"),
         })
     graphs = []
     for g in doc.get("causal_graphs") or []:
@@ -374,10 +682,16 @@ def build_record(path: Path, doc: dict[str, Any]) -> dict[str, Any]:
                  for e in g.get("edges") or []]
         graphs.append({**g, "edges": edges, "diagram": reviewed_diagram(doc["identifier"], g)})
 
+    href = record_href(doc, path)
+    # A prefilled issue names the record and the page it was reported from.
+    report = urlencode({"title": f"Problem with {doc['identifier']}", "body": SITE_BASE + href},
+                       quote_via=quote)
     view = {
         "label": doc.get("label", ""),
         "identifier": doc["identifier"],
         "slug": slug_of(path),
+        "href": href,
+        "issue_url": f"{REPO_URL}/issues/new?{report}",
         "synonyms": [s["value"] for s in doc.get("synonyms") or []],
         "definition": doc.get("definition"),
         "grounding_status": doc.get("grounding_status", ""),
@@ -403,11 +717,17 @@ def build_record(path: Path, doc: dict[str, Any]) -> dict[str, Any]:
         "related": [related_link(link, doc.get("chemical_structure") or {})
                     for link in doc.get("related_records") or []],
         "sibling_links": sibling_links(doc, producers, clusters),
-        "discussions": [d for d in doc.get("discussions") or []
+        "discussions": [{**d, "status": d.get("status") or "OPEN"}
+                        for d in doc.get("discussions") or []
                         if (d.get("status") or "OPEN") == "OPEN"],
         "pathway_steps": steps,
         "graphs": graphs,
-        "source_concepts": doc.get("source_concepts") or [],
+        "source_concepts": [{**s, "url": source_concept_url(s)}
+                            for s in doc.get("source_concepts") or []],
+        "history": curation_history(doc),
+        # The record page's own date: when this record last changed, never
+        # the corpus's, so curating one record leaves every other page alone.
+        "updated": latest_event(doc.get("curation_history") or []),
         "record_path": str(path.relative_to(REPO_ROOT)),
         "causal": sum(1 for p in producers if p["causal"]),
         "weak": sum(1 for p in producers if not p["causal"]),
@@ -455,26 +775,54 @@ def load_chemical_map(record_ids: set[str]) -> dict[str, Any] | None:
 
 
 def corpus_digest(records: list[tuple[Path, dict[str, Any]]]) -> str:
-    import hashlib
+    """SHA-256 over every record as the site reads it, graph components included.
+
+    It is the footer's version of the corpus, so it moves whenever a record's
+    content does. It used to hash file name, identifier and InChIKey only, and
+    stayed the same through every curation that changed what a page says.
+    Canonical JSON, so the digest follows content rather than YAML layout.
+    """
     h = hashlib.sha256()
     for path, doc in records:
-        ident = str(doc.get("identifier", ""))
-        inchi = str((doc.get("chemical_structure") or {}).get("standard_inchi_key", ""))
-        h.update(f"{path.name}:{ident}:{inchi}\n".encode())
+        h.update(f"{path.name}\0".encode())
+        h.update(json.dumps(doc, sort_keys=True, ensure_ascii=False, default=str).encode())
+        h.update(b"\n")
     return h.hexdigest()[:12]
+
+
+def latest_event(events: list[Any]) -> str:
+    """The latest of some curation events, as "YYYY-MM-DD HH:MM UTC".
+
+    Read from the records, never from the clock, so rendering an unchanged
+    corpus twice gives the same bytes and `--check` stays a test of the site.
+    Empty when no event carries a usable timestamp: there is then no date to
+    claim.
+    """
+    moments = [_as_utc(event.get("timestamp")) for event in events if isinstance(event, dict)]
+    known = [moment for moment in moments if moment is not None]
+    return max(known).strftime("%Y-%m-%d %H:%M UTC") if known else ""
+
+
+def corpus_as_of(records: list[tuple[Path, dict[str, Any]]]) -> str:
+    """The latest curation event across the corpus: the aggregate pages' date."""
+    return latest_event([event for _, doc in records
+                         for event in doc.get("curation_history") or []])
 
 
 def build(out_dir: Path) -> tuple[int, int]:
     facet_assets = TEMPLATES_DIR.parent / "claw_facets"
     verify(facet_assets)
-    env = Environment(loader=FileSystemLoader(str(TEMPLATES_DIR)),
-                      autoescape=select_autoescape(["html"]),
-                      trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True)
-    env.globals.update(template_context())
+    env = template_environment()
     records = load_records()
     digest = corpus_digest(records)
     gen_on = retrieved_on()
     provenance = f"{len(records)} records · {gen_on} · corpus SHA-256 {digest}"
+    # The aggregate pages' footer: the dated version of the corpus they list.
+    # Record pages and the not-found page never carry it. A corpus-wide date,
+    # count or digest on every record page would rewrite all of them on each
+    # curation commit, and every concurrent record PR would conflict on them;
+    # a record page states when its own record last changed instead.
+    common = {"build_provenance": provenance, "corpus_as_of": corpus_as_of(records)}
     by_pathway: dict[str, list[dict[str, Any]]] = {}
     coverage: Counter[str] = Counter()
     producer_claims = causal_claims = occurrence_records = 0
@@ -503,6 +851,12 @@ def build(out_dir: Path) -> tuple[int, int]:
             "key": key, "slug": key.lower(), "title": PATHWAY_TITLES[key],
             "blurb": PATHWAY_BLURBS.get(key, ""), "count": len(items), "records": items,
         })
+    # Every published record's page, below pages/: what an identifier naming
+    # one of this corpus's records links to.
+    href_by_identifier = {
+        record["identifier"]: f"{pathway['slug']}/{record['slug']}.html"
+        for pathway in pathways for record in pathway["records"]
+    }
 
     if out_dir.exists():
         shutil.rmtree(out_dir)
@@ -543,28 +897,24 @@ def build(out_dir: Path) -> tuple[int, int]:
         root="", total=len(records), source_count=source_count, pathways=pathways,
         coverage=[(f, coverage.get(f, 0)) for f in COVERAGE_FIELDS],
         generated_on=gen_on,
-        build_provenance=provenance,
         stats={"producer_claims": producer_claims, "causal": causal_claims,
                "occurrence_records": occurrence_records},
+        **common,
     ), encoding="utf-8")
     (out_dir / "browse.html").write_text(env.get_template("browse.html").render(
-        root="", total=len(records), pathways=pathways, build_provenance=provenance), encoding="utf-8")
+        root="", total=len(records), pathways=pathways, **common), encoding="utf-8")
     (out_dir / "404.html").write_text(env.get_template("not_found.html").render(
-        root=SITE_BASE, build_provenance=provenance), encoding="utf-8")
+        root=SITE_BASE), encoding="utf-8")
 
     # The corpus map, when its JSON has been built. Committed and small, so the
     # site renders the historical coordinates only when the artifact is present.
     corpus_map_path = REPO_ROOT / "data" / "embeddings" / "corpus_map.json"
     if corpus_map_path.exists():
         corpus_map = json.loads(corpus_map_path.read_text(encoding="utf-8"))
-        href_by_identifier = {
-            record["identifier"]: f"{pathway['slug']}/{record['slug']}.html"
-            for pathway in pathways for record in pathway["records"]
-        }
         corpus_map = join_text_map(corpus_map, href_by_identifier)
         (out_dir / "map.html").write_text(
             env.get_template("map.html").render(
-                root="", map=corpus_map, build_provenance=provenance,
+                root="", map=corpus_map, **common,
                 # Embedded as JSON in a <script> tag, so the two characters
                 # that would end it early are escaped.
                 map_json=json.dumps(corpus_map, separators=(",", ":"))
@@ -581,7 +931,7 @@ def build(out_dir: Path) -> tuple[int, int]:
             env.get_template("chemical_map.html").render(
                 root="", quality=chemical_map["quality"],
                 model_version=chemical_map["model_version"],
-                total=len(records), build_provenance=provenance),
+                total=len(records), **common),
             encoding="utf-8")
         shutil.copyfile(TEMPLATES_DIR / "chemical_map.js", out_dir / "chemical-map.js")
         (out_dir / "data").mkdir(exist_ok=True)
@@ -597,7 +947,7 @@ def build(out_dir: Path) -> tuple[int, int]:
         seq_map = json.loads(sequence_map_path.read_text(encoding="utf-8"))
         (out_dir / "sequence-map.html").write_text(
             env.get_template("sequence_map.html").render(
-                root="", seq_map=seq_map, build_provenance=provenance
+                root="", seq_map=seq_map, **common
             ),
             encoding="utf-8",
         )
@@ -612,7 +962,7 @@ def build(out_dir: Path) -> tuple[int, int]:
         directory.mkdir(parents=True, exist_ok=True)
         (directory / "index.html").write_text(
             pathway_template.render(
-                root="../", pathway=pathway, build_provenance=provenance
+                root="../", pathway=pathway, **common
             ),
             encoding="utf-8",
         )
@@ -624,7 +974,8 @@ def build(out_dir: Path) -> tuple[int, int]:
             ), encoding="utf-8")
         for record in pathway["records"]:
             (directory / f"{record['slug']}.html").write_text(
-                record_template.render(root="../", r=record, build_provenance=provenance), encoding="utf-8")
+                record_template.render(root="../", r=record, own_pages=href_by_identifier),
+                encoding="utf-8")
             written += 1
     return written, len(pathways)
 
