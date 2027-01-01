@@ -91,7 +91,9 @@ def test_sequence_search_waits_for_data(tmp_path, success):
         window.fetch = () => new Promise(resolve => {{
           resolveMap = () => resolve({{
             ok: {str(success).lower()}, status: 503,
-            json: async () => ({{proteins: [{{id: "P1", records: [], x: 0, y: 0}}]}})
+            json: async () => ({{groups: [], roles: [], channels: [], length_bins: [],
+                proteins: [{{id: "P1", label: "P1", primary_group: "Test", groups: [], roles: [],
+                    channels: [], records: [], x: 0, y: 0}}]}})
           }});
         }});
     """)
@@ -137,7 +139,7 @@ def test_map_table_uses_current_record_route(tmp_path, kind, prefix):
     if kind == "chemical":
         artifact = json.loads(site.CHEMICAL_MAP_ARTIFACT.read_text())
         point = artifact["records"][0]
-        payload = {"records": [{**point, "identifier": key, "label": key, "path": "wrong.html"}
+        payload = {**artifact, "records": [{**point, "identifier": key, "label": key, "path": "wrong.html"}
                                for key in ("known", "retired")]}
         shutil.copyfile(site.TEMPLATES_DIR / "chemical_map.js", tmp_path / "chemical-map.js")
         payload["records"].append({**point, "identifier": None, "label": "Owner without ID"})
@@ -149,11 +151,24 @@ def test_map_table_uses_current_record_route(tmp_path, kind, prefix):
         payload = {**artifact, "proteins": [{**protein, "records": [
             {**protein["records"][0], "id": key, "label": key, "page": "wrong.html"}
             for key in ("known", "retired")]}]}
-        payload["roles"] = [None, {"id": "role-only"}]
+        payload["roles"] = [{"id": "role-only"}]
         del payload["proteins"][0]["id"]
-        payload["proteins"][0]["records"].append({"label": "Owner without ID"})
+        anonymous = {**protein["records"][0], "id": "", "label": "Owner without ID"}
+        payload["proteins"][0]["records"].append(anonymous)
         del payload["proteins"][0]["records"][0]["label"]
         page = render("sequence_map.html", seq_map=artifact, map_routes=routes)
+    # Feed the client the same validated data as the renderer, including a
+    # table-only row whose other coordinate would distort the plot bounds.
+    maps = tmp_path / "data/embeddings"
+    maps.mkdir(parents=True)
+    key = "proteins" if kind == "sequence" else "records"
+    if kind == "sequence":
+        payload[key].append({**protein, "records": []})
+    payload[key][-1].update(x=None, y=1e6)
+    file = maps / ("sequence_map.json" if kind == "sequence" else "chemical-structure-map.json")
+    file.write_text(json.dumps(payload))
+    inputs = site.site_inputs.load(maps, maps / "chemical-structure-map.json", site.PIN_ROOT, lambda: [])
+    payload = inputs.sequence if kind == "sequence" else inputs.chemical
     setup = ("history.replaceState = () => {}; window.fetch = async path => ({ok:true, "
              "json:async () => path.endsWith('chemical-search.json') ? {known:[]} : "
              + json.dumps(payload, ensure_ascii=True).replace("<", "\\u003c") + "});")
@@ -162,9 +177,30 @@ def test_map_table_uses_current_record_route(tmp_path, kind, prefix):
         table.open = true;
         table.dispatchEvent(new Event('toggle'));
         const body = table.querySelector('tbody');
-        return [body.textContent.includes('retired') && body.textContent.includes('Owner without ID'),
+        return [document.getElementById('{prefix}-status').textContent, body.rows.length,
+            body.textContent.includes('retired') && body.textContent.includes('Owner without ID'),
             [...body.querySelectorAll('a')]
             .filter(a => ['known', 'retired'].includes(a.textContent))
             .map(a => [a.textContent, a.getAttribute('href')])];
     """, setup=setup)
-    assert result == [True, [["known", routes["known"]]]]
+    count = len(payload[key]) - 1
+    assert result[0].startswith(f"Showing {count} of {count} ")
+    assert result[1:] == [len(payload[key]), True, [["known", routes["known"]]]]
+
+def test_text_map_does_not_plot_partial_rows(tmp_path):
+    data = {"points": [[0, 0, 0, "one", "First"], [1, 1, 0, "two", "Second"],
+                       [None, 1, 0, "", "Unplaced"]], "classes": ["OTHER"], "hrefs": {}, "n": 2}
+    page = render("map.html", map=data, map_json=json.dumps(data), root="")
+    result = probe(tmp_path, page, """
+        const table = document.getElementById("corpus-map-table");
+        table.open = true;
+        table.dispatchEvent(new Event("toggle"));
+        return [arcs, table.querySelectorAll("tbody tr").length, table.textContent.includes("Unplaced"),
+                document.getElementById("corpus-map-table-count").textContent];
+    """, setup="""
+        history.replaceState = () => {};
+        let arcs = 0;
+        CanvasRenderingContext2D.prototype.arc = () => { arcs++; };
+    """)
+    assert result[:3] == [2, 3, True]
+    assert result[3].startswith("2 of 2 plotted compounds")

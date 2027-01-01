@@ -71,7 +71,7 @@ def test_related_links_require_pinned_identity_and_preserve_relationship(
 ):
     row = {'identifier': 'CHEBI:1', 'standard_inchi_key': 'KEY', 'corpus_commit': 'abc123',
            'antimicrobial_class': antimicrobial_class, 'slug': 'compound'}
-    monkeypatch.setattr(site, 'antibiotic_routes', lambda: {'CHEBI:1': [row]})
+    monkeypatch.setattr(site.standalone_pins(), 'antibiotics', {'CHEBI:1': [row]})
     link = {'corpus': 'AntibioticMech', 'identifier': 'CHEBI:1', 'source_version': 'abc',
             'relation': 'SAME_STRUCTURE', 'basis': 'SAME_INCHIKEY'}
     result = site.related_link(link, {'standard_inchi_key': 'KEY'})

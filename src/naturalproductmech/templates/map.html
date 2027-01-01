@@ -6,7 +6,7 @@
 <p class="lede">{{ map.n }} compounds projected from their record text into two dimensions
 {% if map.method %}({{ map.method|upper }} over {{ map.model }}){% else %}(2D projection){% endif %}.</p>
 
-<p class="meta" id="map-coverage">{{ map.hrefs|length }} of the {{ total }} published records are plotted.
+<p class="meta" id="map-coverage">{{ plotted_count | default(map.hrefs|length) }} of the {{ total }} published records are plotted.
 {% if unplotted %}The coordinates come from <span class="mono">data/embeddings/corpus_map.json</span>,
 which is computed separately from these pages (<span class="mono">just embed</span>, then
 <span class="mono">just embed-map</span>) and has no point for
@@ -110,6 +110,8 @@ sentence model reads them as noise. A chemical-similarity map is a different art
       });
     }
   }
+  function hasPosition(p) { return p[0] != null && p[1] != null; }
+  var points = data.points.filter(hasPosition);
   function matches(p) {
     if (!on[p[2]]) return false;
     if (!searchEl || !searchEl.value.trim()) return true;
@@ -134,7 +136,7 @@ sentence model reads them as noise. A chemical-similarity map is a different art
       window.history.replaceState(null, "", u);
     }
     cx.clearRect(0, 0, W, H);
-    data.points.forEach(function (p) {
+    points.forEach(function (p) {
       if (!matches(p)) return;
       var q = px(p);
       cx.fillStyle = colors[p[2]];
@@ -144,7 +146,7 @@ sentence model reads them as noise. A chemical-similarity map is a different art
     cx.globalAlpha = 1;
     renderTable();
   }
-  // The table alternative: what the map plots, as filtered, each row linking
+  // Include rows without coordinates in the filtered table, each row linking
   // its record. Built from the same embedded JSON, and only while it is open.
   var table = document.getElementById("corpus-map-table");
   function renderTable() {
@@ -165,17 +167,18 @@ sentence model reads them as noise. A chemical-similarity map is a different art
       id.textContent = p[3];
       var cls = document.createElement("td");
       cls.textContent = data.classes[p[2]].replace(/_/g, " ").toLowerCase();
+      if (!hasPosition(p)) cls.append(" (no coordinates)");
       tr.append(name, id, cls);
       rows.appendChild(tr);
     });
     document.getElementById("corpus-map-table-body").replaceChildren(rows);
     document.getElementById("corpus-map-table-count").textContent =
-      shown.length + " of " + data.points.length + " plotted compounds, as searched and filtered above.";
+      shown.filter(hasPosition).length + " of " + points.length + " plotted compounds, as searched and filtered above.";
   }
   if (table) table.addEventListener("toggle", renderTable);
   function nearest(mx, my) {
     var best = null, bd = 144;
-    data.points.forEach(function (p) {
+    points.forEach(function (p) {
       if (!matches(p)) return;
       var q = px(p), d = (q[0] - mx) * (q[0] - mx) + (q[1] - my) * (q[1] - my);
       if (d < bd) { bd = d; best = p; }

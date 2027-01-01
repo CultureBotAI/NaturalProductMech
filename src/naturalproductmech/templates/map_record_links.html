@@ -1,9 +1,13 @@
 <script>
 const mapRecordRoutes = new Map(Object.entries({{ map_routes | default({}) | tojson }}));
-function mapRow(row, key, fallback) {
-  const id = typeof row?.[key] === "string" ? row[key].trim() : "";
-  const label = typeof row?.label === "string" ? row.label.trim() : "";
-  return {...row, [key]: id, label: label || id || fallback};
+// Tables include every matching row. Geometry uses only complete pairs.
+function hasPosition(row) {
+  return row.x != null && row.y != null;
+}
+function mapBounds(points) {
+  if (!points.length) return {minX: 0, maxX: 1, minY: 0, maxY: 1};
+  const xs = points.map(p => p.x), ys = points.map(p => p.y);
+  return {minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys)};
 }
 function mapRecordLink(identifier, label) {
   const href = mapRecordRoutes.get(identifier);

@@ -43,6 +43,8 @@
   const state = {
     records: [],
     byId: new Map(),
+    points: [],
+    filtered: [],
     visible: [],
     selected: null,
     hovered: null,
@@ -169,8 +171,7 @@
     neighborHeading.textContent = "Nearest chemical neighbors";
     const neighborList = document.createElement("ol");
     neighborList.className = "map-neighbors";
-    (record.neighbors || []).forEach((raw) => {
-      const neighbor = mapRow(raw, "identifier", "Unnamed compound");
+    record.neighbors.forEach((neighbor) => {
       const target = state.byId.get(neighbor.identifier);
       const item = document.createElement("li");
       const button = document.createElement(target ? "button" : "span");
@@ -179,9 +180,9 @@
         button.className = "map-neighbor-select";
         button.addEventListener("click", () => selectRecord(target));
       }
-      button.textContent = target ? target.label : neighbor.label;
+      button.textContent = target ? target.label : neighbor.label || neighbor.identifier || "Unnamed compound";
       const distance = document.createElement("span");
-      distance.textContent = `distance ${neighbor.distance?.toFixed(3) ?? "unavailable"}`;
+      distance.textContent = `distance ${neighbor.distance.toFixed(3)}`;
       item.append(button, distance);
       neighborList.append(item);
     });
@@ -232,30 +233,32 @@
   function applyFilters() {
     resultLimit = 20;
     const selectedClass = classFilter.value;
-    state.visible = state.records.filter(
+    state.filtered = state.records.filter(
       (record) => !selectedClass || record.np_pathway === selectedClass
     );
+    state.visible = state.filtered.filter(hasPosition);
     if (state.selected && !state.visible.includes(state.selected)) {
       state.selected = null;
       selection.innerHTML = "<h2>Select a compound</h2><p>The previous selection is hidden by the class filter.</p>";
     }
-    status.textContent = `Showing ${state.visible.length} of ${state.records.length} compounds.`;
+    status.textContent = `Showing ${state.visible.length} of ${state.points.length} compounds.`;
     rebuildLegend();
     updateResults();
     renderTable();
     draw();
   }
 
-  // The table alternative: the compounds the map plots under the pathway
+  // Include compounds without coordinates in the table under the pathway
   // filter, each row linking its record. Built only while it is open.
   function renderTable() {
     if (!table || !table.open) return;
     const rows = document.createDocumentFragment();
-    state.visible.forEach((record) => {
+    state.filtered.forEach((record) => {
       const row = document.createElement("tr");
       const name = document.createElement("th");
       name.scope = "row";
       name.append(mapRecordLink(record.identifier, record.label));
+      if (!hasPosition(record)) name.append(" (no coordinates)");
       const cells = [record.identifier, record.np_pathway.replaceAll("_", " ").toLowerCase(),
         record.structure_input, String(record.fragment_count)].map((text, index) => {
         const cell = document.createElement("td");
@@ -268,7 +271,7 @@
     });
     document.getElementById("map-table-body").replaceChildren(rows);
     document.getElementById("map-table-count").textContent =
-      `${state.visible.length} of ${state.records.length} compounds, as filtered by pathway above.`;
+      `${state.visible.length} of ${state.points.length} compounds, as filtered by pathway above.`;
   }
 
   function showTooltip(event, record) {
@@ -291,22 +294,16 @@
       const aliasesResponse = await fetch(root.dataset.identifiers);
       if (!aliasesResponse.ok) throw new Error(`Identifier index HTTP ${aliasesResponse.status}`);
       const aliases = await aliasesResponse.json();
-      state.records = artifact.records.map((raw) => {
-        const record = mapRow(raw, "identifier", "Unnamed compound");
-        record.np_pathway ||= "UNCLASSIFIED";
-        const names = aliases[record.identifier];
-        record.search = [record.identifier, record.label, record.compound_classes, ...(record.synonyms || []),
-          ...(Array.isArray(names) ? names : [])].join("\n").toLocaleLowerCase();
-        return record;
+      state.records = artifact.records;
+      const byIdentifier = new Map(Object.entries(aliases));
+      state.records.forEach(record => {
+        const names = byIdentifier.get(record.identifier) || [];
+        record.search = [record.identifier, record.label, record.compound_classes, ...record.synonyms,
+          ...names].join("\n").toLocaleLowerCase();
+        if (record.identifier) state.byId.set(record.identifier, record);
       });
-      state.records.forEach((record) => { if (record.identifier) state.byId.set(record.identifier, record); });
-      state.visible = state.records.slice();
-      state.bounds = {
-        minX: Math.min(...state.records.map((record) => record.x)),
-        maxX: Math.max(...state.records.map((record) => record.x)),
-        minY: Math.min(...state.records.map((record) => record.y)),
-        maxY: Math.max(...state.records.map((record) => record.y))
-      };
+      state.points = state.records.filter(hasPosition);
+      state.bounds = mapBounds(state.points);
       [...new Set(state.records.map((record) => record.np_pathway))]
         .sort()
         .forEach((name) => {

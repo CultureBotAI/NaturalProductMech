@@ -10,7 +10,7 @@
   <h1>Protein sequence map (pLM)</h1>
   <p class="lede">
     <strong>{{ seq_map.n_proteins }} unique proteins</strong> across
-    <strong>{{ seq_map.n_records }} natural product records</strong> ({{ seq_map.n_mentions }} protein&ndash;record mentions),
+    <strong>{{ seq_map.n_records }} natural product records</strong>{% if seq_map.n_proteins == seq_map.proteins|length %} ({{ seq_map.n_mentions }} protein&ndash;record mentions){% endif %},
     embedded with <code>{{ seq_map.model }}</code> (revision <code>{{ seq_map.revision }}</code>,
     {{ seq_map.dim }}-d mean-pooled residue representations) and projected to 2D{% if projection %} with
     <strong>{{ projection }}</strong>{% endif %}{% if method == "pacmap" %} (<code>n_neighbors={{ seq_map.neighbors }}</code>, mean-centred cosine prep){% endif %}.
@@ -154,6 +154,8 @@
   const state = {
     data: null,
     proteins: [],
+    points: [],
+    filtered: [],
     visible: [],
     hiddenCategories: new Set(),
     colorMap: new Map(),
@@ -167,8 +169,8 @@
 
   function categoryOf(p) {
     const mode = colorSelect.value;
-    if (mode === "role") return p.primary_role_label || p.primary_role || "Unspecified";
-    if (mode === "channel") return (p.channels && p.channels[0]) || "Unspecified";
+    if (mode === "role") return p.primary_role_label;
+    if (mode === "channel") return p.channels[0] || "Unspecified";
     if (mode === "length_bin") return p.length_bin || "Unspecified";
     return p.primary_group || "Unspecified";
   }
@@ -185,7 +187,7 @@
   function rebuildLegend() {
     legendEl.replaceChildren();
     const counts = new Map();
-    state.proteins.forEach((p) => {
+    state.points.forEach((p) => {
       const c = categoryOf(p);
       counts.set(c, (counts.get(c) || 0) + 1);
     });
@@ -281,7 +283,7 @@
     state.selected = p;
     selectionEl.replaceChildren();
     const h2 = document.createElement("h2");
-    h2.textContent = p.label || p.id;
+    h2.textContent = p.label;
     const meta = document.createElement("p");
     meta.className = "meta";
     const ext = externalUrl(p.id);
@@ -301,7 +303,7 @@
     }
     const badges = document.createElement("p");
     badges.className = "map-badges";
-    [p.primary_group, p.primary_role_label, ...(p.channels || [])].filter(Boolean).forEach((b) => {
+    [p.primary_group, p.primary_role_label, ...p.channels].filter(Boolean).forEach((b) => {
       const span = document.createElement("span");
       span.className = "pill plain";
       span.textContent = b.replaceAll("_", " ");
@@ -345,16 +347,17 @@
       else url.searchParams.delete("length");
       window.history.replaceState(null, "", url);
     }
-    state.visible = state.proteins.filter((p) => {
+    state.filtered = state.proteins.filter((p) => {
       if (state.hiddenCategories.has(categoryOf(p))) return false;
-      if (g && !(p.groups || []).includes(g)) return false;
-      if (r && !(p.roles || []).includes(r)) return false;
-      if (c && !(p.channels || []).includes(c)) return false;
+      if (g && !p.groups.includes(g)) return false;
+      if (r && !p.roles.includes(r)) return false;
+      if (c && !p.channels.includes(c)) return false;
       if (l && p.length_bin !== l) return false;
       if (q && !p._search.includes(q)) return false;
       return true;
     });
-    statusEl.textContent = `Showing ${state.visible.length} of ${state.proteins.length} proteins.`;
+    state.visible = state.filtered.filter(hasPosition);
+    statusEl.textContent = `Showing ${state.visible.length} of ${state.points.length} proteins.`;
     rebuildLegend();
     resultsEl.replaceChildren();
     countEl.textContent = `${state.visible.length} matching proteins (${Math.min(25, state.visible.length)} listed).`;
@@ -362,7 +365,7 @@
       const li = document.createElement("li");
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.textContent = p.label || p.id;
+      btn.textContent = p.label;
       btn.addEventListener("click", () => selectProtein(p));
       const span = document.createElement("span");
       span.textContent = `${p.id} · ${p.organism || p.primary_group}`;
@@ -373,18 +376,18 @@
     draw();
   }
 
-  // The table alternative: every protein the map plots under the current
+  // Include proteins without coordinates in the table under the current
   // search and filters, with links to its natural product records. Built
   // from the same JSON, and only while it is open.
   const tableEl = document.getElementById("seq-table");
   function renderTable() {
     if (!tableEl || !tableEl.open) return;
     const rows = document.createDocumentFragment();
-    state.visible.forEach((p) => {
+    state.filtered.forEach((p) => {
       const tr = document.createElement("tr");
       const name = document.createElement("th");
       name.scope = "row";
-      name.textContent = p.label || p.id;
+      name.textContent = p.label + (hasPosition(p) ? "" : " (no coordinates)");
       const id = document.createElement("td");
       id.className = "mono";
       const ext = externalUrl(p.id);
@@ -399,9 +402,9 @@
       const organism = document.createElement("td");
       organism.textContent = p.organism || "";
       const role = document.createElement("td");
-      role.textContent = p.primary_role_label || p.primary_role || "";
+      role.textContent = p.primary_role_label;
       const records = document.createElement("td");
-      (p.records || []).forEach((r, index) => {
+      p.records.forEach((r, index) => {
         if (index) records.append(document.createTextNode(", "));
         records.append(mapRecordLink(r.id, r.label));
       });
@@ -410,7 +413,7 @@
     });
     document.getElementById("seq-table-body").replaceChildren(rows);
     document.getElementById("seq-table-count").textContent =
-      `${state.visible.length} of ${state.proteins.length} proteins, as searched and filtered above.`;
+      `${state.visible.length} of ${state.points.length} proteins, as searched and filtered above.`;
   }
   if (tableEl) tableEl.addEventListener("toggle", renderTable);
 
@@ -419,44 +422,34 @@
       const resp = await fetch(root.dataset.source);
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const data = await resp.json();
-      if (!Array.isArray(data.proteins)) throw new Error("Missing protein list");
       state.data = data;
-      state.proteins = data.proteins.map((raw) => {
-        const p = mapRow(raw, "id", "Unidentified protein");
-        p.records = (p.records || []).map(r => mapRow(r, "id", "Unnamed compound"));
+      state.proteins = data.proteins;
+      state.proteins.forEach(p => {
         p._search = [p.id, p.label, p.organism, p.taxon_id, p.primary_group, p.primary_role_label,
-          ...(p.groups || []), ...(p.channels || []), ...p.records.map(r => `${r.id} ${r.label}`)]
+          ...p.groups, ...p.channels, ...p.records.map(r => `${r.id} ${r.label}`)]
           .filter(Boolean).join(" ").toLowerCase();
-        return p;
       });
-      if (state.proteins.length) {
-        state.bounds = {
-          minX: Math.min(...state.proteins.map((p) => p.x)),
-          maxX: Math.max(...state.proteins.map((p) => p.x)),
-          minY: Math.min(...state.proteins.map((p) => p.y)),
-          maxY: Math.max(...state.proteins.map((p) => p.y))
-        };
-      }
-      (data.groups || []).forEach((g) => {
+      state.points = state.proteins.filter(hasPosition);
+      state.bounds = mapBounds(state.points);
+      data.groups.forEach((g) => {
         const opt = document.createElement("option");
         opt.value = g;
         opt.textContent = g.replaceAll("_", " ");
         groupSelect.append(opt);
       });
-      (data.roles || []).forEach((raw) => {
-        const role = mapRow(raw, "id", "Unspecified role");
+      data.roles.forEach((role) => {
         const opt = document.createElement("option");
         opt.value = role.id;
         opt.textContent = role.label;
         roleSelect.append(opt);
       });
-      (data.channels || []).forEach((ch) => {
+      data.channels.forEach((ch) => {
         const opt = document.createElement("option");
         opt.value = ch;
         opt.textContent = ch;
         channelSelect.append(opt);
       });
-      (data.length_bins || []).forEach((lb) => {
+      data.length_bins.forEach((lb) => {
         const opt = document.createElement("option");
         opt.value = lb;
         opt.textContent = lb;
@@ -511,7 +504,7 @@
     if (!p) {
       tooltipEl.hidden = true;
     } else {
-      tooltipEl.textContent = `${p.label || p.id} (${p.id}) · ${p.organism || p.primary_group}`;
+      tooltipEl.textContent = `${p.label} (${p.id}) · ${p.organism || p.primary_group}`;
       const stage = canvas.parentElement.getBoundingClientRect();
       tooltipEl.style.left = `${e.clientX - stage.left + 12}px`;
       tooltipEl.style.top = `${e.clientY - stage.top + 12}px`;

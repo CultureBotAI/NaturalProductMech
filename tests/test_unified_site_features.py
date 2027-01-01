@@ -104,7 +104,7 @@ def test_antibioticmech_unspecified_class_links_its_directory_not_a_lowercased_n
             "CHEBI:2": [{"identifier": "CHEBI:2", "standard_inchi_key": "KEY",
                          "antimicrobial_class": "SOMETHING_NEW", "slug": "two",
                          "corpus_commit": "74f6cc8"}]}
-    monkeypatch.setattr(site, "antibiotic_routes", lambda: rows)
+    monkeypatch.setattr(site.standalone_pins(), "antibiotics", rows)
     link = {"corpus": "AntibioticMech", "identifier": "CHEBI:41977", "source_version": "74f6cc8",
             "relation": "SAME_STRUCTURE", "basis": "SAME_INCHIKEY"}
     assert site.related_link(link, {"standard_inchi_key": "KEY"})["url"] == (
@@ -755,12 +755,12 @@ def test_publication_root_404_recovers_from_any_depth():
 
 
 @pytest.mark.parametrize("corpus,routes", [
-    ("PathwayMech", "pathway_routes"), ("AntibioticMech", "antibiotic_routes")])
+    ("PathwayMech", "pathways"), ("AntibioticMech", "antibiotics")])
 def test_direct_sibling_requires_matching_version(monkeypatch, corpus, routes):
     version = "abcdef0123456789abcdef0123456789abcdef01"
     row = {"standard_inchi_key": "KEY", "corpus_commit": version, "slug": "sample",
            "antimicrobial_class": "ANTIMICROBIAL_UNSPECIFIED"}
-    monkeypatch.setattr(site, routes, lambda: {"sample": [row]})
+    monkeypatch.setattr(site.standalone_pins(), routes, {"sample": [row]})
     link = {"identifier": "sample", "corpus": corpus}
     structure = {"standard_inchi_key": "KEY"}
     for pin in ({}, {"source_version": ""}, {"source_version": "987654321abc"}):
@@ -769,7 +769,7 @@ def test_direct_sibling_requires_matching_version(monkeypatch, corpus, routes):
 
 
 def test_sibling_search_actions_name_the_search(monkeypatch):
-    monkeypatch.setattr(site, "taxonmech_published_ids", lambda: {"NCBITaxon:562"})
+    monkeypatch.setattr(site.standalone_pins(), "taxa", {"NCBITaxon:562"})
     links = site.sibling_links(
         {"identifier": "CHEBI:42", "label": "sample", "chemical_structure": {"standard_inchi_key": "KEY"}},
         [{"taxon_id": "NCBITaxon:562", "taxon_label": "E. coli"}], [{"accession": "mibig:BGC1"}])
@@ -829,8 +829,12 @@ def test_unpublished_producer_has_a_labelled_search():
 
 
 def test_partial_text_points_keep_label_without_claiming_a_route():
-    result = site.join_text_map({"points": [[0, 0, 0, None, "Surviving name"], [1, 2, 0, "live"], [1, 2, 0]]},
-                                {"live": "category/live.html"})
+    point = site.site_inputs.TextMap.model_validate({
+        "points": [[0, 0, 0, None, "Surviving name"], [1, 2, 0, "live"], [1, 2, 0]],
+        "classes": ["one"], "n": 3, "model": "model", "method": "method",
+        "corpus_fingerprint": "digest", "generated_from": "source",
+    })
+    result = site.join_text_map(point.model_dump(), {"live": "category/live.html"})
     assert [row[4] for row in result["points"]] == ["Surviving name", "live", "Unnamed compound"]
     assert result["hrefs"] == {"live": "category/live.html"}
 
@@ -840,11 +844,13 @@ def test_missing_map_owner_id_still_builds(tmp_path, monkeypatch):
 
     data = tmp_path / "data/embeddings"
     data.mkdir(parents=True)
-    (data / "sequence_map.json").write_text(json.dumps({"proteins": [
-        {"label": "Protein without accession", "records": [{"label": "Unidentified owner"}, None]},
-        {"id": "P1"}]}))
+    seq = json.loads((site.REPO_ROOT / "data/embeddings/sequence_map.json").read_text())
+    protein = seq["proteins"][0]
+    owner = {**protein["records"][0], "id": " ", "label": "Unidentified owner"}
+    seq["proteins"] = [{**protein, "id": None, "label": "Protein without accession", "records": [owner]}]
+    (data / "sequence_map.json").write_text(json.dumps(seq))
     example = json.loads(site.CHEMICAL_MAP_ARTIFACT.read_text())
-    example["records"] = [{"label": "Unidentified compound"}]
+    example["records"] = [{**example["records"][0], "identifier": None, "label": "Unidentified compound"}]
     chemical = data / "chemical.json"
     chemical.write_text(json.dumps(example))
     schema = site.schema_reference()
@@ -859,9 +865,9 @@ def test_missing_map_owner_id_still_builds(tmp_path, monkeypatch):
 
 def test_incomplete_reference_rows_preserve_labels_without_links():
     doc = {"identifier": "CHEBI:1",
-           "related_records": [None, {"corpus": "PathwayMech", "label": "Sibling label"}],
-           "source_concepts": [None, {"source": "MIBIG", "source_label": "Source label"}],
-           "producer_organisms": [{"evidence": [None, {"label": "Reference label"}]}]}
+           "related_records": [{"corpus": "PathwayMech", "label": "Sibling label"}],
+           "source_concepts": [{"source": "MIBIG", "source_label": "Source label"}],
+           "producer_organisms": [{"evidence": [{}, {"label": "Reference label"}]}]}
     markup = render_record(view(doc))
     for label in ("Sibling label", "Source label", "Reference label"):
         assert label in markup
@@ -869,12 +875,12 @@ def test_incomplete_reference_rows_preserve_labels_without_links():
     assert "Reference unavailable" in markup
 
 
-def test_incomplete_sibling_inventory_never_fabricates_a_route(monkeypatch):
-    ref = {"corpus": "AntibioticMech", "identifier": "CHEBI:1", "source_version": "abc1234"}
-    base = {"standard_inchi_key": "KEY", "corpus_commit": "abc1234", "antimicrobial_class": "OTHER"}
-    for row in (None, {}, base, {**base, "slug": ""}, {**base, "corpus_commit": None}):
-        monkeypatch.setattr(site, "antibiotic_routes", lambda row=row: {"CHEBI:1": [row]})
-        assert "url" not in site.related_link(ref, {"standard_inchi_key": "KEY"})
+def test_incomplete_inventory_is_rejected_before_route_lookup():
+    base = {"standard_inchi_key": "KEY", "corpus_commit": "a" * 40, "antimicrobial_class": "OTHER",
+            "identifier": "CHEBI:1", "label": "One"}
+    for row in (None, {}, base, {**base, "slug": " "}, {**base, "slug": "x", "corpus_commit": None}):
+        with pytest.raises(ValueError, match="pins.tsv: row 2"):
+            site.site_inputs.check(Path("pins.tsv"), site.site_inputs.Antibiotic, row, 2)
 
 
 def test_unavailable_map_inputs_keep_navigation_targets(tmp_path, monkeypatch):
