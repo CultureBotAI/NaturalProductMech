@@ -10,6 +10,7 @@ import yaml
 
 from naturalproductmech.site_diagram import REVIEWED_GRAPHS, graph_digest, graph_svg, reviewed_diagram
 from scripts import render_pages
+from tests.test_site_browser import probe
 
 NS = {"s": "http://www.w3.org/2000/svg"}
 
@@ -287,3 +288,79 @@ def test_phone_starts_at_native_size_and_fit_is_opt_in():
     assert re.search(r'<input type="checkbox" id="[^"]+-scale"\s*/>', figure)
     assert re.search(r":checked\s*~\s*div svg\s*\{width:100%;height:auto", figure)
     assert ".mechanism-svg{width:100%" not in figure
+
+
+@pytest.fixture(scope="module")
+def stroke_runs(tmp_path_factory):
+    """Measure actual SVG strokes in one browser session for all five figures."""
+    path = render_pages.CORPUS_DIR / "polyketides/mycophenolic-acid.yaml"
+    graphs = render_pages.build_record(path, render_pages.read_natural_product(path))["graphs"]
+    original = next(g for g in graphs if g["graph_id"] == "mycophenolic-acid-pb864-sidechain-reconstitution")
+
+    sources = [f"S{i}" for i in range(12)]
+    targets = [f"T{i}" for i in range(12)]
+    pairs = list(zip(sources, reversed(targets), strict=True)) + [("hub", source) for source in sources]
+    dense = {
+        "nodes": [{"node_id": key} for key in ["hub", *sources, *targets]],
+        "edges": [{"subject": a, "object": b, "predicate": f"edge {i}"} for i, (a, b) in enumerate(pairs, 1)],
+    }
+    tall = {
+        "nodes": [{"node_id": "A"}, {"node_id": "C", "label": "word " * 360}, {"node_id": "B"}],
+        "edges": [
+            {"subject": "A", "object": "C", "predicate": "one"},
+            {"subject": "A", "object": "B", "predicate": "two"},
+            {"subject": "A", "object": "B", "predicate": "six"},
+        ],
+    }
+    page = (render_pages.REPO_ROOT / "pages/terpenoids/carotene.html").read_text()
+    published = re.findall(r'<figure class="mechanism-diagram".*?</figure>', page, re.S)
+    assert len(published) == 2
+    figures = [graph_svg(original), graph_svg(dense), graph_svg(tall), *published]
+    return probe(
+        tmp_path_factory.mktemp("stroke-runs"),
+        "<!doctype html><html><head></head><body>" + "".join(figures) + "</body></html>",
+        """
+        return Array.from(document.querySelectorAll("figure svg"), svg => {
+          const paths = Array.from(svg.querySelectorAll(".graph-edge path"));
+          const boxes = paths.map(path => {
+            const {x, y, width, height} = path.getBBox();
+            const r = parseFloat(getComputedStyle(path).strokeWidth) / 2;
+            return {left: x-r, right: x+width+r, top: y-r, bottom: y+height+r};
+          });
+          let longest = 0, pair = [];
+          for (const [i, path] of paths.entries()) {
+            const first = Array(paths.length).fill(-1);
+            const length = path.getTotalLength();
+            for (let distance = 0; distance <= length; distance += 0.25) {
+              const pt = path.getPointAtLength(distance);
+              for (const [j, box] of boxes.entries()) {
+                if (j === i) continue;
+                if (pt.x < box.left || pt.x > box.right || pt.y < box.top || pt.y > box.bottom ||
+                    !paths[j].isPointInStroke(pt)) {
+                  first[j] = -1;
+                  continue;
+                }
+                if (first[j] < 0) first[j] = distance;
+                if (distance - first[j] > longest) {
+                  longest = distance - first[j];
+                  pair = [i, j];
+                }
+              }
+            }
+          }
+          return {edges: paths.length, longest, pair};
+        });
+        """,
+    )
+
+
+@pytest.mark.parametrize(
+    ("index", "edge_count"),
+    [(0, 42), (1, 24), (2, 3), (3, 3), (4, 2)],
+    ids=["original-42", "reverse-12", "tall-node", "published-1", "published-2"],
+)
+def test_longest_centerline_run_inside_another_stroke(stroke_runs, index, edge_count):
+    result = stroke_runs[index]
+    assert result["edges"] == edge_count
+    # A right-angle crossing spans one 1.7-unit stroke. Sample every quarter SVG unit.
+    assert result["longest"] <= 2, result

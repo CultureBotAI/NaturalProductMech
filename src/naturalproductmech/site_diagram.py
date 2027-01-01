@@ -70,18 +70,17 @@ def _layout(pairs: list[tuple[str, str]], lengths: list[int], lines: dict[str, l
                     levels[target] = levels[source] + 1
                     queue.append(target)
 
-    # Route every edge that cannot cross a single gap above the nodes.
-    # Separate tracks on both sides keep parallel paths from sharing a bend.
+    # Each edge has its own departure and arrival columns and its own row above
+    # the nodes. The gaps grow with the number of tracks on either side.
     strips = defaultdict(int)
     exits, entries = defaultdict(int), defaultdict(int)
-    bypass = {}
-    for i, (a, b) in enumerate(pairs):
+    tracks = []
+    for (a, b), length in zip(pairs, lengths, strict=True):
         start, end = levels[a], levels[b]
-        strips[start] = max(strips[start], lengths[i] + 32)
-        if end != start + 1:
-            exits[start] += _TRACK_GAP
-            entries[end] += _TRACK_GAP
-            bypass[i] = (exits[start], entries[end], (len(bypass) + 1) * _TRACK_GAP)
+        strips[start] = max(strips[start], length + 32)
+        exits[start] += _TRACK_GAP
+        entries[end] += _TRACK_GAP
+        tracks.append((exits[start], entries[end]))
 
     columns = []
     width = 0
@@ -90,7 +89,9 @@ def _layout(pairs: list[tuple[str, str]], lengths: list[int], lines: dict[str, l
         columns.append(x)
         width = x + _BOX_WIDTH + strips[level] + exits[level] + 24
 
-    top = 24 + len(bypass) * _TRACK_GAP
+    # Earlier routes take the outer row across a gap, so parallel edges nest.
+    first_lane = 24
+    top = first_lane + len(tracks) * _TRACK_GAP
     next_y = [top] * len(columns)
     boxes = {}
     starts, ends = {}, {}
@@ -111,17 +112,11 @@ def _layout(pairs: list[tuple[str, str]], lengths: list[int], lines: dict[str, l
         sx, sy = boxes[a][0] + _BOX_WIDTH, starts[i]
         tx, ty = boxes[b][0], ends[i]
         run = strips[levels[a]]
-        right, left = sx + run, tx - _HEADROOM
-        if i in bypass:
-            out_track, in_track, rise = bypass[i]
-            right += out_track
-            left -= in_track
-            lane = top - rise
-            middle = f"L{right},{lane} L{left},{lane} L{left},{ty}"
-        else:
-            bend = (right + left) // 2
-            middle = f"C{bend},{sy} {bend},{ty} {left},{ty}"
-        path = f"M{sx},{sy} L{right},{sy} {middle} L{tx},{ty}"
+        out_track, in_track = tracks[i]
+        right = sx + run + out_track
+        left = tx - _HEADROOM - in_track
+        lane = first_lane + i * _TRACK_GAP
+        path = f"M{sx},{sy} L{right},{sy} L{right},{lane} L{left},{lane} L{left},{ty} L{tx},{ty}"
         routes.append((path, sx + run / 2, sy - 10))
     return boxes, routes, width, max(next_y)
 
