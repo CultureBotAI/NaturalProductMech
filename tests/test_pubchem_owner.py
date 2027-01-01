@@ -9,6 +9,7 @@ from scripts import seed_from_sources as seed
 
 @pytest.mark.parametrize(("cid", "wrong", "exact", "count", "has_owner"), [
     ("44259", "HKSZLNNOFSGOKW-UHFFFAOYSA-N", "HKSZLNNOFSGOKW-FYTWVXJKSA-N", 548, True),
+    ("3035817", "KOZFSFOOLUUIGY-BLIZRMSTSA-N", "KOZFSFOOLUUIGY-SOLYNIJKSA-N", 115, True),
 ])
 def test_only_exact_owner_can_use_cid(tmp_path, monkeypatch, cid, wrong, exact, count, has_owner):
     """The historical rows keep their original key even when an exact owner exists."""
