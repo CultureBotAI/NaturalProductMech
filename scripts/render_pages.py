@@ -188,6 +188,9 @@ def related_link(link: dict[str, Any], structure: dict[str, Any]) -> dict[str, A
         routes = {(r["antimicrobial_class"].lower(), r["slug"]) for r in rows}
         if len(routes) == 1:
             category, slug = next(iter(routes))
+            # AntibioticMech files this class under a shorter directory name.
+            if category == "antimicrobial_unspecified":
+                category = "unspecified"
             result["url"] = ("https://culturebotai.github.io/AntibioticMech/pages/"
                              f"{quote(category, safe='')}/{quote(slug, safe='')}.html")
     return result

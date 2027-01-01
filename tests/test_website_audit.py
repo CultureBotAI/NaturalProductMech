@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 
+import pytest
 import yaml
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
@@ -55,14 +56,27 @@ def test_review_note_and_status_explanation_keep_mapping_uncertain():
     assert 'not independently verified human review' in html
 
 
-def test_related_links_require_pinned_identity_and_preserve_relationship(monkeypatch):
+# Independent of the renderer. AntibioticMech 74f6cc8, scripts/seed_from_sources.py.
+@pytest.mark.parametrize(("antimicrobial_class", "directory"), [
+    ("ANTIBACTERIAL", "antibacterial"),
+    ("ANTIMYCOBACTERIAL", "antimycobacterial"),
+    ("ANTIFUNGAL", "antifungal"),
+    ("ANTIPROTOZOAL", "antiprotozoal"),
+    ("ANTIVIRAL", "antiviral"),
+    ("BIOCIDE", "biocide"),
+    ("ANTIMICROBIAL_UNSPECIFIED", "unspecified"),
+    ("OTHER", "other"),
+])
+def test_related_links_require_pinned_identity_and_preserve_relationship(
+    monkeypatch, antimicrobial_class, directory,
+):
     row = {'identifier': 'CHEBI:1', 'standard_inchi_key': 'KEY', 'corpus_commit': 'abc123',
-           'antimicrobial_class': 'ANTIVIRAL', 'slug': 'compound'}
+           'antimicrobial_class': antimicrobial_class, 'slug': 'compound'}
     monkeypatch.setattr(site, 'antibiotic_routes', lambda: {'CHEBI:1': [row]})
     link = {'corpus': 'AntibioticMech', 'identifier': 'CHEBI:1', 'source_version': 'abc',
             'relation': 'SAME_STRUCTURE', 'basis': 'SAME_INCHIKEY'}
     result = site.related_link(link, {'standard_inchi_key': 'KEY'})
-    assert result['url'].endswith('/AntibioticMech/pages/antiviral/compound.html')
+    assert result['url'] == f'https://culturebotai.github.io/AntibioticMech/pages/{directory}/compound.html'
     assert result['relation'] == link['relation']
     assert 'url' not in site.related_link(link, {'standard_inchi_key': 'DIFFERENT'})
     assert 'url' not in site.related_link({**link, 'source_version': 'zzz'}, {'standard_inchi_key': 'KEY'})
