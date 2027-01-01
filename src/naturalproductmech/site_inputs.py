@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
 
+import yaml
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, ValidationError
 
 
@@ -309,11 +310,25 @@ class ChemicalMap(Shape):
     versions: Versions
 
 
+Commit = Annotated[str, StringConstraints(pattern=r"^[a-fA-F0-9]{40}$")]
+
+
+class BrowserSearches(Shape):
+    antibioticmech_commit: Commit
+    inchikeys: list[Annotated[str, StringConstraints(pattern=r"^[A-Z]{14}-[A-Z]{10}-[A-Z]$")]]
+    mediaingredientmech_commit: Commit
+    chebi_ids: list[Annotated[str, StringConstraints(pattern=r"^CHEBI:[0-9]+$")]]
+
+
+class SiblingPins(Projection):
+    browser_searches: BrowserSearches
+
+
 class Pin(Shape):
     standard_inchi_key: Text
     identifier: Display
     label: Display
-    corpus_commit: Annotated[str, StringConstraints(pattern=r"^[a-fA-F0-9]{40}$")]
+    corpus_commit: Commit
 
 
 class Antibiotic(Pin):
@@ -346,6 +361,7 @@ class Pins:
     antibiotics: dict
     pathways: dict
     taxa: set[str]
+    searches: BrowserSearches
 
 
 def load_pins(root):
@@ -357,11 +373,15 @@ def load_pins(root):
         if not re.fullmatch(r"NCBITaxon:[0-9]+", taxon):
             raise ValueError(f"{path}: row {line}, field taxon: expected NCBITaxon ID")
         taxa.add(taxon)
+    path = root / "conf/sibling_pins.yaml"
+    with path.open(encoding="utf-8") as stream:
+        config = check(path, SiblingPins, yaml.safe_load(stream))
     raw = root / "data/raw"
     return Pins(
         routes(raw / "antibioticmech_inchikeys.tsv", Antibiotic),
         routes(raw / "pathwaymech_products.tsv", Pathway),
         taxa,
+        config.browser_searches,
     )
 
 

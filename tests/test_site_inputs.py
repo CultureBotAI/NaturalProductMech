@@ -1,6 +1,7 @@
 """The site must reject malformed inputs before touching the published tree."""
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -27,6 +28,7 @@ def inputs(tmp_path, monkeypatch):
     monkeypatch.setattr(site, "CHEMICAL_MAP_ARTIFACT", maps / "chemical-structure-map.json")
     monkeypatch.setattr(site, "PIN_ROOT", tmp_path, raising=False)
     (tmp_path / "conf").mkdir()
+    shutil.copyfile(root / "conf/sibling_pins.yaml", tmp_path / "conf/sibling_pins.yaml")
     (tmp_path / "conf/taxonmech_published_ids.txt").write_text("NCBITaxon:123\n")
     raw = tmp_path / "data/raw"
     raw.mkdir()
@@ -116,13 +118,14 @@ def test_one_read_and_only_documented_gaps(inputs, monkeypatch):
             "antibioticmech_inchikeys.tsv",
             "pathwaymech_products.tsv",
             "taxonmech_published_ids.txt",
+            "sibling_pins.yaml",
         }:
             seen.append(p.name)
         return original(p, *args, **kwargs)
 
     monkeypatch.setattr(Path, "open", watch)
     loaded = site.load_site_inputs()
-    assert len(seen) == len(set(seen)) == 6
+    assert len(seen) == len(set(seen)) == 7
     a, b, c = loaded.sequence["proteins"]
     assert a["x"] is None and b["y"] is None
     assert loaded.sequence["n_proteins"] == 1
@@ -154,6 +157,12 @@ def test_bad_pin_is_rejected_even_when_unused(inputs, tmp_path, name, field):
     path = tmp_path / name
     path.write_text(path.read_text().rsplit("\t", 1)[0] + "\tbad\n")
     refused(tmp_path, path.name, field)
+
+
+def test_bad_search_identifier_is_rejected_before_rendering(inputs, tmp_path):
+    path = tmp_path / "conf/sibling_pins.yaml"
+    path.write_text(path.read_text().replace("CHEBI:17076", "CHEBI:invalid"))
+    refused(tmp_path, path.name, "chebi_ids")
 
 
 def test_blank_owner_preserves_text_and_evidence(inputs, monkeypatch):

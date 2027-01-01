@@ -516,8 +516,6 @@ def search_identifiers(doc: dict[str, Any]) -> list[str]:
 SIBLING_SEARCH = {
     "AntibioticMech": "https://culturebotai.github.io/AntibioticMech/pages/browse.html?q=",
     "MediaIngredientMech": "https://culturebotai.github.io/MediaIngredientMech/browser.html?q=",
-    "PathwayMech": "https://culturebotai.github.io/PathwayMech/pages/browse.html?q=",
-    "TaxonMech": "https://culturebotai.github.io/TaxonMech/pages/browse.html?q=",
 }
 #: TaxonMech opens only verified, published taxa. PathwayMech names a record page after its
 #: identifier; AntibioticMech files a record under its class directory.
@@ -600,29 +598,25 @@ def bioactivity_target(observation: dict[str, Any]) -> str:
 
 
 def sibling_links(
-    doc: dict[str, Any], producers: list[dict[str, Any]], clusters: list[dict[str, Any]],
+    doc: dict[str, Any], producers: list[dict[str, Any]], related: list[dict[str, Any]],
     pins: site_inputs.Pins | None = None,
 ) -> list[dict[str, str]]:
-    """The record's hand-offs to sibling Mechs, each on a verified route.
+    """Offer indexed searches only where a verified record link is unavailable.
 
-    AntibioticMech is searched by the Standard InChIKey, which its browse
-    indexes. MediaIngredientMech is searched only for a ChEBI identity, the
-    identifier its browser matches; no sibling can answer this corpus's minted
-    identifiers, so those records get no MediaIngredientMech search. A producer
-    taxon opens TaxonMech's taxon route, and a gene cluster is searched in
-    PathwayMech by its MIBiG accession, which PathwayMech's browse indexes.
+    Keep PathwayMech and TaxonMech to verified records. Their browsers rarely
+    match the cluster accessions and unpublished producer names in this corpus.
     """
-    label = doc.get("label", "")
-    identifier = doc["identifier"]
+    pins = pins or standalone_pins()
+    linked = {link["corpus"] for link in related if link.get("url")}
     links = []
     inchi_key = (doc.get("chemical_structure") or {}).get("standard_inchi_key")
-    if inchi_key:
-        links.append({"text": f"Search AntibioticMech ({label})",
+    if "AntibioticMech" not in linked and inchi_key in pins.searches.inchikeys:
+        links.append({"search": "AntibioticMech", "text": doc.get("label", ""),
                       "url": SIBLING_SEARCH["AntibioticMech"] + quote(inchi_key, safe="")})
-    if identifier.startswith("CHEBI:"):
-        links.append({"text": f"Search MediaIngredientMech ({identifier})",
+    identifier = doc["identifier"]
+    if "MediaIngredientMech" not in linked and identifier in pins.searches.chebi_ids:
+        links.append({"search": "MediaIngredientMech", "text": identifier,
                       "url": SIBLING_SEARCH["MediaIngredientMech"] + quote(identifier, safe="")})
-    pins = pins or standalone_pins()
     taxa: dict[str, str] = {}
     for producer in producers:
         taxon = producer.get("taxon_id") or ""
@@ -630,17 +624,7 @@ def sibling_links(
             taxa.setdefault(taxon, producer.get("taxon_label") or "")
     for taxon, taxon_label in list(taxa.items())[:4]:
         name = f"{taxon_label} ({taxon})" if taxon_label else taxon
-        links.append({"text": f"TaxonMech: {name}", "url": TAXONMECH_TAXON + taxon})
-    queries = dict.fromkeys(p.get("taxon_label") or p.get("taxon_id") for p in producers[:4]
-                           if p.get("taxon_id") not in taxa)
-    for query in filter(None, queries):
-        links.append({"text": f"Search TaxonMech: {query}",
-                      "url": SIBLING_SEARCH["TaxonMech"] + quote(query, safe="")})
-    accessions = dict.fromkeys(c["accession"] for c in clusters if c.get("accession"))
-    for accession in list(accessions)[:3]:
-        local = str(accession).split(":", 1)[-1]
-        links.append({"text": f"Search PathwayMech ({accession})",
-                      "url": SIBLING_SEARCH["PathwayMech"] + quote(local, safe="")})
+        links.append({"text": f"TaxonMech: {name}", "url": TAXONMECH_TAXON + quote(taxon, safe="")})
     return links
 
 
@@ -700,6 +684,8 @@ def build_record(path: Path, doc: dict[str, Any], pins: site_inputs.Pins | None 
                  for e in g.get("edges") or []]
         graphs.append({**g, "edges": edges, "diagram": reviewed_diagram(doc["identifier"], g)})
 
+    related = [related_link(link, doc.get("chemical_structure") or {}, pins)
+               for link in doc.get("related_records", [])]
     href = record_href(doc, path)
     # A prefilled issue names the record and the page it was reported from.
     report = urlencode({"title": f"Problem with {doc['identifier']}", "body": SITE_BASE + href},
@@ -732,9 +718,8 @@ def build_record(path: Path, doc: dict[str, Any], pins: site_inputs.Pins | None 
         "bioactivities": bioactivities,
         "bioactivity_duplicates": duplicate_bioactivities,
         "bioactivity_total": len(bioactivities),
-        "related": [related_link(link, doc.get("chemical_structure") or {}, pins)
-                    for link in doc.get("related_records", [])],
-        "sibling_links": sibling_links(doc, producers, clusters, pins),
+        "related": related,
+        "sibling_links": sibling_links(doc, producers, related, pins),
         "discussions": [{**d, "status": d.get("status") or "OPEN"}
                         for d in doc.get("discussions") or []
                         if (d.get("status") or "OPEN") == "OPEN"],

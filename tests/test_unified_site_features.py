@@ -64,23 +64,12 @@ def committed_record_pages():
 # cross_mech_links: every sibling link uses a route verified live (#986, #987)
 # ---------------------------------------------------------------------------
 
-#: claw's verified sibling route table (2026-10-25), search and record routes.
+#: Only the search and record routes this site can substantiate.
 VERIFIED_ROUTES = (
-    "https://culturebotai.github.io/CultureMech/app/browser.html?q=",
     "https://culturebotai.github.io/MediaIngredientMech/browser.html?q=",
-    "https://culturebotai.github.io/CommunityMech/browser.html?q=",
-    "https://culturebotai.github.io/TraitMech/pages/browse.html?q=",
-    "https://culturebotai.github.io/proteintraitsmech/browse.html?q=",
     "https://culturebotai.github.io/AntibioticMech/pages/browse.html?q=",
-    "https://culturebotai.github.io/CellStructureMech/pages/browse.html?q=",
-    "https://culturebotai.github.io/HabitatMech/pages/browse.html?q=",
-    "https://culturebotai.github.io/TaxonMech/pages/taxon.html?id=NCBITaxon:",
-    "https://culturebotai.github.io/TaxonMech/pages/browse.html?q=",
-    "https://culturebotai.github.io/PathwayMech/pages/browse.html?q=",
+    "https://culturebotai.github.io/TaxonMech/pages/taxon.html?id=NCBITaxon%3A",
     "https://culturebotai.github.io/PathwayMech/pages/records/",
-    "https://culturebotai.github.io/DUFMech/index.html?q=",
-    "https://culturebotai.github.io/CMMMech/pages/browse.html?q=",
-    "https://culturebotai.github.io/AIMech/pages/browse.html?q=",
 ) + tuple(f"https://culturebotai.github.io/AntibioticMech/pages/{directory}/"
           for directory in ("antibacterial", "antimycobacterial", "antifungal", "antiprotozoal",
                             "antiviral", "biocide", "unspecified", "other"))
@@ -89,11 +78,11 @@ SIBLING = re.compile(r"https://culturebotai\.github\.io/(?!NaturalProductMech/|m
 
 def test_every_sibling_url_on_a_committed_page_uses_a_verified_route():
     unverified = {}
-    for path in [*committed_record_pages(), *PAGES.glob("*.html"), *PAGES.glob("*/index.html")]:
+    for path in [*PAGES.rglob("*.html"), REPO_ROOT / "index.html", REPO_ROOT / "404.html"]:
         for url in SIBLING.findall(path.read_text(encoding="utf-8")):
             url = html.unescape(url)
             if not url.startswith(VERIFIED_ROUTES):
-                unverified.setdefault(url, path.relative_to(PAGES).as_posix())
+                unverified.setdefault(url, path.relative_to(REPO_ROOT).as_posix())
     assert not unverified, sorted(unverified.items())[:10]
 
 
@@ -135,21 +124,42 @@ def test_explore_links_ask_each_sibling_only_what_it_can_answer():
                  {"taxon_id": "NCBITaxon:562", "taxon_label": "Escherichia coli"},
                  {"taxon_id": "NCBITaxon:101852", "taxon_label": "unpublished"},
                  {"taxon_id": None, "taxon_label": "unnamed host"}]
-    clusters = [{"accession": "mibig:BGC0002072"}, {"accession": "mibig:BGC0002072"}]
-    exact = {"identifier": "CHEBI:42", "label": "x",
-             "chemical_structure": {"standard_inchi_key": "AAA-BBB-N"}}
-    urls = [link["url"] for link in site.sibling_links(exact, producers, clusters)]
-    assert urls == [
-        "https://culturebotai.github.io/AntibioticMech/pages/browse.html?q=AAA-BBB-N",
-        "https://culturebotai.github.io/MediaIngredientMech/browser.html?q=CHEBI%3A42",
-        "https://culturebotai.github.io/TaxonMech/pages/taxon.html?id=NCBITaxon:562",
-        "https://culturebotai.github.io/TaxonMech/pages/browse.html?q=unpublished",
-        "https://culturebotai.github.io/TaxonMech/pages/browse.html?q=unnamed%20host",
-        "https://culturebotai.github.io/PathwayMech/pages/browse.html?q=BGC0002072",
+    record = view({"identifier": "CHEBI:338412", "producer_organisms": producers,
+                   "chemical_structure": {"standard_inchi_key": "ABLACSIRCKEUOB-UHFFFAOYSA-N"}})
+    assert [link["url"] for link in record["sibling_links"]] == [
+        "https://culturebotai.github.io/AntibioticMech/pages/browse.html?q=ABLACSIRCKEUOB-UHFFFAOYSA-N",
+        "https://culturebotai.github.io/MediaIngredientMech/browser.html?q=CHEBI%3A338412",
+        "https://culturebotai.github.io/TaxonMech/pages/taxon.html?id=NCBITaxon%3A562",
     ]
-    minted = {**exact, "identifier": "naturalproductmech:mibig-0123456789"}
-    assert not any("MediaIngredientMech" in link["url"]
-                   for link in site.sibling_links(minted, producers, clusters))
+
+
+@pytest.mark.parametrize("identifier", ["CHEBI:156300", "CHEBI:3096", "naturalproductmech:mibig-0123456789"])
+def test_absent_or_prefix_only_identifiers_offer_no_search(identifier):
+    record = view({"identifier": identifier,
+                   "chemical_structure": {"standard_inchi_key": "ITXQTTPWGBFRNK-GIDUJCDVSA-N"}})
+    assert record["sibling_links"] == []
+
+
+def test_unlisted_cluster_keeps_mibig_link_without_pathwaymech_search():
+    record = view({"identifier": "CHEBI:338412",
+                   "biosynthetic_gene_clusters": [{"accession": "mibig:BGC0001510"}]})
+    urls = hrefs(render_record(record))
+    assert "https://mibig.secondarymetabolites.org/go/BGC0001510" in urls
+    assert not any("/PathwayMech/" in url for url in urls)
+
+
+def test_verified_record_supersedes_only_its_own_search(monkeypatch):
+    key = "STQGQHZAVUOBTE-VGBVRHCVSA-N"
+    monkeypatch.setattr(site.standalone_pins().searches, "inchikeys", [key])
+    link = {"corpus": "AntibioticMech", "identifier": "CHEBI:41977", "source_version": "74f6cc836249"}
+    doc = {"identifier": "CHEBI:41977", "chemical_structure": {"standard_inchi_key": key},
+           "related_records": [link]}
+    record = view(doc)
+    assert record["related"][0]["url"].endswith("/unspecified/daunorubicin.html")
+    assert [item["url"] for item in record["sibling_links"]] == [
+        "https://culturebotai.github.io/MediaIngredientMech/browser.html?q=CHEBI%3A41977"]
+    link["source_version"] = "unverified"
+    assert any("/AntibioticMech/pages/browse.html?" in item["url"] for item in view(doc)["sibling_links"])
 
 
 # ---------------------------------------------------------------------------
@@ -408,20 +418,24 @@ def test_history_is_newest_first_and_collapses_only_identical_reseeds():
     doc = {"curation_history": [
         {**seed, "timestamp": "2026-09-10T05:54:08Z"},
         {**seed, "timestamp": "2026-09-25T03:02:25Z"},
+        {**seed, "timestamp": "2026-09-26T12:00:00Z", "changes": "Seeded from the tables."},
         {"timestamp": "2026-09-28T11:33:44Z", "curator": "codex", "action": "RECORD_CURATED",
          "changes": "Added a graph.", "llm_assisted": True},
-        {**seed, "timestamp": "2026-10-13T23:57:32Z", "changes": "Seeded from the tables."},
+        {**seed, "timestamp": "2026-10-13T23:57:32Z"},
     ]}
     history = site.curation_history(doc)
     assert [(h["timestamp"], h["action"], h["count"]) for h in history] == [
         ("2026-10-13T23:57:32Z", "SEEDED_FROM_SOURCES", 1),
         ("2026-09-28T11:33:44Z", "RECORD_CURATED", 1),
+        ("2026-09-26T12:00:00Z", "SEEDED_FROM_SOURCES", 1),
         ("2026-09-25T03:02:25Z", "SEEDED_FROM_SOURCES", 2),
     ]
-    assert history[2]["first"] == "2026-09-10T05:54:08Z"
+    assert [row["changes"] for row in history[-2:]] == ["Seeded from the tables.", seed["changes"]]
+    assert history[-1]["first"] == "2026-09-10T05:54:08Z"
     rendered = render_record(view({"identifier": "CHEBI:1", **doc}))
     section = between(rendered, 'id="curation-history"', "<h2>Provenance")
-    assert section.count("<li>") == 3
+    assert section.count("<li>") == 4
+    assert "Seeded from the tables." in section
     assert '<time datetime="2026-09-28T11:33:44Z">' in section
     assert "codex" in section and "LLM-assisted" in section
     assert "2 identical runs since 2026-09-10T05:54:08Z" in section
@@ -768,14 +782,14 @@ def test_direct_sibling_requires_matching_version(monkeypatch, corpus, routes):
     assert site.related_link({**link, "source_version": version[:12]}, structure)["url"]
 
 
-def test_sibling_search_actions_name_the_search(monkeypatch):
-    monkeypatch.setattr(site.standalone_pins(), "taxa", {"NCBITaxon:562"})
-    links = site.sibling_links(
-        {"identifier": "CHEBI:42", "label": "sample", "chemical_structure": {"standard_inchi_key": "KEY"}},
-        [{"taxon_id": "NCBITaxon:562", "taxon_label": "E. coli"}], [{"accession": "mibig:BGC1"}])
-    assert [link["text"] for link in links] == [
-        "Search AntibioticMech (sample)", "Search MediaIngredientMech (CHEBI:42)",
-        "TaxonMech: E. coli (NCBITaxon:562)", "Search PathwayMech (mibig:BGC1)"]
+def test_sibling_search_actions_name_the_search():
+    record = view({"identifier": "CHEBI:17076", "label": "sample",
+                   "chemical_structure": {"standard_inchi_key": "ABLACSIRCKEUOB-UHFFFAOYSA-N"},
+                   "producer_organisms": [{"taxon_id": "NCBITaxon:562", "taxon_label": "E. coli"}]})
+    page = render_record(record)
+    assert ">Search AntibioticMech (sample) &nearr;</a>" in page
+    assert ">Search MediaIngredientMech (CHEBI:17076) &nearr;</a>" in page
+    assert ">TaxonMech: E. coli (NCBITaxon:562) &nearr;</a>" in page
 
 
 @pytest.mark.parametrize("value", [
@@ -820,12 +834,13 @@ def test_unrepresentable_history_uses_unknown_time(timestamp):
     assert "Unknown time" in page and timestamp not in page
 
 
-def test_unpublished_producer_has_a_labelled_search():
-    items = site.sibling_links({"identifier": "local:1"}, [
-        {"taxon_label": "Unknown & other"}, {"taxon_id": "NCBITaxon:101852"}], [])
-    assert [(x["text"], parse_qs(urlsplit(x["url"]).query)["q"]) for x in items] == [
-        ("Search TaxonMech: Unknown & other", ["Unknown & other"]),
-        ("Search TaxonMech: NCBITaxon:101852", ["NCBITaxon:101852"])]
+def test_unpublished_producer_keeps_source_without_an_empty_explore_section():
+    record = view({"identifier": "local:1", "producer_organisms": [
+        {"taxon_label": "Unknown & other"}, {"taxon_id": "NCBITaxon:101852"}]})
+    page = render_record(record)
+    assert "Unknown &amp; other" in page
+    assert "https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?id=101852" in hrefs(page)
+    assert "Explore across X-Mech" not in page
 
 
 def test_partial_text_points_keep_label_without_claiming_a_route():

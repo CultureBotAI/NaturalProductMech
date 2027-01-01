@@ -172,9 +172,13 @@ def test_sequence_search_waits_for_data(tmp_path, success):
 
 @pytest.mark.parametrize("width", [320, 390])
 @pytest.mark.parametrize("slug", ["dehydrohistidyltryptophanyldiketopiperazine", "anisomycin"])
-def test_linked_tags_fit_phone(tmp_path, slug, width):
+def test_linked_tags_fit_phone(tmp_path, slug, width, monkeypatch):
     path = site.CORPUS_DIR / f"alkaloids/{slug}.yaml"
     doc = yaml.safe_load(path.read_text())
+    # Keep the long unbroken label as a layout fixture even though its key is unlisted.
+    if slug != "anisomycin":
+        monkeypatch.setattr(site.standalone_pins().searches, "inchikeys",
+                            [doc["chemical_structure"]["standard_inchi_key"]])
     record = render("record.html", r=site.build_record(path, doc), root="")
     frame = f'<iframe width="{width}" height="844" srcdoc="{escape(record)}"></iframe>'
     info = probe(tmp_path, f"<!doctype html><html><head></head><body>{frame}</body></html>", """
@@ -192,7 +196,11 @@ def test_linked_tags_fit_phone(tmp_path, slug, width):
     assert info["viewport"] == width
     assert info["width"] <= width
     assert info["accessible"]
-    assert f"Search AntibioticMech ({doc['label']}) ↗" in info["labels"]
+    if slug == "anisomycin":
+        assert "Search MediaIngredientMech (CHEBI:338412) ↗" in info["labels"]
+        assert not any("AntibioticMech" in label for label in info["labels"])
+    else:
+        assert f"Search AntibioticMech ({doc['label']}) ↗" in info["labels"]
 
 
 @pytest.mark.parametrize("kind,prefix", [("chemical", "map"), ("sequence", "seq")])

@@ -2,6 +2,7 @@
 
 import re
 from pathlib import Path
+from urllib.parse import unquote
 
 import pytest
 
@@ -13,13 +14,13 @@ BASE = "https://culturebotai.github.io/TaxonMech/pages/"
 
 @pytest.mark.parametrize(("producer", "route", "text"), [
     ({"taxon_id": "NCBITaxon:101510", "taxon_label": "Published"},
-     "taxon.html?id=NCBITaxon:101510", "TaxonMech: Published (NCBITaxon:101510)"),
+     "taxon.html?id=NCBITaxon%3A101510", "TaxonMech: Published (NCBITaxon:101510)"),
     ({"taxon_id": "NCBITaxon:101852", "taxon_label": "Missing & absent"},
-     "browse.html?q=Missing%20%26%20absent", "Search TaxonMech: Missing &amp; absent"),
+     None, "Missing &amp; absent"),
     ({"taxon_id": "NCBITaxon:101852"},
-     "browse.html?q=NCBITaxon%3A101852", "Search TaxonMech: NCBITaxon:101852"),
+     None, "NCBITaxon:101852"),
 ])
-def test_producer_handoff_distinguishes_records_from_searches(producer, route, text):
+def test_only_published_producers_link_to_taxonmech(producer, route, text):
     view = record({"identifier": "CHEBI:1", "producer_organisms": [producer]})
     page = render("record.html", r=view)
     assert re.findall(r'href="(https://culturebotai\.github\.io/TaxonMech/[^"]*)"', page) == (
@@ -48,10 +49,8 @@ def test_every_generated_taxonmech_link_has_a_published_destination():
     linked_ids = set()
     for page in (ROOT / "pages").rglob("*.html"):
         for _, url, label in links.findall(page.read_text(encoding="utf-8")):
-            if url.startswith(BASE + "browse.html?q="):
-                assert label.startswith("Search TaxonMech: ") and url.split("?q=")[1]
-                continue
+            assert label.startswith("TaxonMech: ")
             assert url.startswith(record_route), (page.name, url)
-            linked_ids.add(url.removeprefix(record_route))
+            linked_ids.add(unquote(url.removeprefix(record_route)))
     assert linked_ids, "No direct TaxonMech destinations were checked"
     assert linked_ids <= published, sorted(linked_ids - published)
