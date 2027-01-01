@@ -781,3 +781,16 @@ def test_refused_address_stays_text_in_identifiers_and_references(value):
     rendered = str(site.reference_link(value))
     assert hrefs(rendered) == []
     assert html.unescape(rendered) == value
+
+
+def test_history_uses_utc_order_and_keeps_distinct_seed_metadata():
+    seed = {"curator": "seed", "action": "SEEDED_FROM_SOURCES", "changes": "seeded"}
+    dates = ["2026-10-07T01:00:00+02:00", "2026-10-05T23:00:00Z",
+             "2026-10-06T22:00:00-02:00"]
+    events = [{**seed, "timestamp": stamp, "llm_assisted": flag}
+              for stamp, flag in zip(dates, [False, False, True])]
+    history = site.curation_history({"curation_history": events})
+    assert [(row["timestamp"], row["count"], row["llm_assisted"]) for row in history] == [
+        ("2026-10-07T00:00:00Z", 1, True), ("2026-10-06T23:00:00Z", 2, False)]
+    assert history[1]["first"] == dates[1]
+    assert [row["timestamp"] for row in events] == dates

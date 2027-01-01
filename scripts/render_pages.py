@@ -445,25 +445,26 @@ def curation_history(doc: dict[str, Any]) -> list[dict[str, Any]]:
     """The record's curation events, newest first, as the record states them.
 
     A re-seed that changed nothing is recorded each time it ran, so a run of
-    consecutive SEEDED_FROM_SOURCES events with the same curator and the same
-    change note is shown once, with how many there were and when the run began.
+    consecutive SEEDED_FROM_SOURCES events identical apart from their time
+    is shown once, with how many there were and when the run began.
     Nothing else is merged, and nothing is reworded.
     """
     runs: list[dict[str, Any]] = []
-    for event in doc.get("curation_history") or []:
-        if not isinstance(event, dict):
-            continue
+    events = (event for event in doc.get("curation_history") or [] if isinstance(event, dict))
+    earliest = datetime.min.replace(tzinfo=timezone.utc)
+    for event in sorted(events, key=lambda e: _as_utc(e.get("timestamp")) or earliest, reverse=True):
+        moment = _as_utc(event.get("timestamp"))
         stamp = _stamp(event.get("timestamp"))
+        details = {key: value for key, value in event.items() if key != "timestamp"}
         last = runs[-1] if runs else None
-        if (last and event.get("action") == "SEEDED_FROM_SOURCES"
-                and all(last["event"].get(key) == event.get(key)
-                        for key in ("action", "curator", "changes"))):
+        if (last and moment and event.get("action") == "SEEDED_FROM_SOURCES"
+                and last["event"] == details):
             last["count"] += 1
-            last["timestamp"] = stamp
+            last["first"] = stamp
             continue
-        runs.append({"event": event, "count": 1, "first": stamp, "timestamp": stamp})
+        runs.append({"event": details, "count": 1, "first": stamp, "timestamp": stamp})
     return [{**run["event"], "timestamp": run["timestamp"], "first": run["first"],
-             "count": run["count"]} for run in reversed(runs)]
+             "count": run["count"]} for run in runs]
 
 
 def record_href(doc: dict[str, Any], path: Path) -> str:
