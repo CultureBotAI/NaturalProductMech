@@ -169,16 +169,19 @@
     neighborHeading.textContent = "Nearest chemical neighbors";
     const neighborList = document.createElement("ol");
     neighborList.className = "map-neighbors";
-    record.neighbors.forEach((neighbor) => {
+    (record.neighbors || []).forEach((raw) => {
+      const neighbor = mapRow(raw, "identifier", "Unnamed compound");
       const target = state.byId.get(neighbor.identifier);
       const item = document.createElement("li");
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "map-neighbor-select";
-      button.textContent = target ? target.label : neighbor.identifier;
-      button.addEventListener("click", () => selectRecord(target));
+      const button = document.createElement(target ? "button" : "span");
+      if (target) {
+        button.type = "button";
+        button.className = "map-neighbor-select";
+        button.addEventListener("click", () => selectRecord(target));
+      }
+      button.textContent = target ? target.label : neighbor.label;
       const distance = document.createElement("span");
-      distance.textContent = `distance ${neighbor.distance.toFixed(3)}`;
+      distance.textContent = `distance ${neighbor.distance?.toFixed(3) ?? "unavailable"}`;
       item.append(button, distance);
       neighborList.append(item);
     });
@@ -288,15 +291,15 @@
       const aliasesResponse = await fetch(root.dataset.identifiers);
       if (!aliasesResponse.ok) throw new Error(`Identifier index HTTP ${aliasesResponse.status}`);
       const aliases = await aliasesResponse.json();
-      if (Object.keys(aliases).length !== artifact.records.length || artifact.records.some(
-        (record) => !Array.isArray(aliases[record.identifier]) || aliases[record.identifier].some(
-          (value) => typeof value !== "string"))) throw new Error("Identifier index does not match map records");
-      state.records = artifact.records.map((record) => ({
-        ...record,
-        search: [record.identifier, record.label, record.compound_classes, ...record.synonyms, ...aliases[record.identifier]]
-          .join("\n").toLocaleLowerCase()
-      }));
-      state.records.forEach((record) => state.byId.set(record.identifier, record));
+      state.records = artifact.records.map((raw) => {
+        const record = mapRow(raw, "identifier", "Unnamed compound");
+        record.np_pathway ||= "UNCLASSIFIED";
+        const names = aliases[record.identifier];
+        record.search = [record.identifier, record.label, record.compound_classes, ...(record.synonyms || []),
+          ...(Array.isArray(names) ? names : [])].join("\n").toLocaleLowerCase();
+        return record;
+      });
+      state.records.forEach((record) => { if (record.identifier) state.byId.set(record.identifier, record); });
       state.visible = state.records.slice();
       state.bounds = {
         minX: Math.min(...state.records.map((record) => record.x)),

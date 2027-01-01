@@ -4,9 +4,9 @@
 {% block content %}
 <h1>Corpus map</h1>
 <p class="lede">{{ map.n }} compounds projected from their record text into two dimensions
-({{ map.method|upper }} over {{ map.model }}).</p>
+{% if map.method %}({{ map.method|upper }} over {{ map.model }}){% else %}(2D projection){% endif %}.</p>
 
-<p class="meta" id="map-coverage">{{ map.n }} of the {{ total }} published records are plotted.
+<p class="meta" id="map-coverage">{{ map.hrefs|length }} of the {{ total }} published records are plotted.
 {% if unplotted %}The coordinates come from <span class="mono">data/embeddings/corpus_map.json</span>,
 which is computed separately from these pages (<span class="mono">just embed</span>, then
 <span class="mono">just embed-map</span>) and has no point for
@@ -24,8 +24,8 @@ similar.</p>
 <p class="meta">Pathways separate without the projection being told them: <strong>84%</strong>
 of a compound's ten nearest neighbours share its filing pathway, against a 20% baseline.
 Measured on this corpus, not inherited.
-That is a property of the map you are looking at — the underlying embedding scores 83%, and
-PaCMAP tightens neighbourhoods by construction.</p>
+That is a property of the map you are looking at — the underlying embedding scores 83%{% if map.method | default('', true) | lower == "pacmap" %}, and
+PaCMAP tightens neighbourhoods by construction{% endif %}.</p>
 
 <p class="meta">Proximity means <strong>described similarly</strong> — same pathway,
 family, activity and producer — not structurally similar. These are text embeddings of
@@ -155,8 +155,9 @@ sentence model reads them as noise. A chemical-similarity map is a different art
       var tr = document.createElement("tr");
       var name = document.createElement("th");
       name.scope = "row";
-      var link = document.createElement("a");
-      link.href = data.hrefs[p[3]];
+      var href = data.hrefs[p[3]];
+      var link = document.createElement(href ? "a" : "span");
+      if (href) link.href = href;
       link.textContent = p[4];
       name.appendChild(link);
       var id = document.createElement("td");

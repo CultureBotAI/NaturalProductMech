@@ -53,12 +53,12 @@ promotes one to the other.</p>
     <div class="count">Chiral Morgan fingerprint Tanimoto neighborhoods</div>
   </div>
   <div class="card">
-    <a href="map.html">Corpus map (text PaCMAP)</a>
+    <a href="map.html">Corpus map (text{% if text_method %} {{ text_method | projection_name }}{% endif %})</a>
     <div class="count">2D projection of curated mechanism &amp; producer descriptions</div>
   </div>
   <div class="card">
     <a href="sequence-map.html">Sequence map (pLM)</a>
-    <div class="count">2D PaCMAP of ESM-2 embeddings for biosynthetic enzymes &amp; targets</div>
+    <div class="count">2D {{ (sequence_method | projection_name) or "projection" }} of ESM-2 embeddings for biosynthetic enzymes &amp; targets</div>
   </div>
 </div>
 
@@ -113,14 +113,18 @@ record page lists its own under <em>Curation history</em>. Across the corpus,
     <a href="https://github.com/CultureBotAI/NaturalProductMech/tree/main/data/natural_products">Curated YAML Corpus ({{ total }} records)</a>
     <div class="count">One YAML file per Standard InChIKey organized by NPClassifier pathway</div>
   </div>
+  {% if has_chemical_map %}
   <div class="card">
     <a href="data/chemical-structure-map.json">Structure Map Coordinates (JSON)</a>
     <div class="count">2D chiral Morgan fingerprint UMAP coordinates and k-NN neighborhoods (<a href="data/chemical-search.json">chemical-search.json</a>)</div>
   </div>
+  {% endif %}
+  {% if has_sequence_map %}
   <div class="card">
     <a href="data/sequence_map.json">Protein Sequence Map (JSON)</a>
-    <div class="count">ESM-2 protein language model PaCMAP coordinates for biosynthetic enzymes &amp; molecular targets</div>
+    <div class="count">ESM-2 protein language model {% if sequence_method %}{{ sequence_method | projection_name }} {% endif %}coordinates for biosynthetic enzymes &amp; molecular targets</div>
   </div>
+  {% endif %}
   <div class="card">
     <a href="https://github.com/CultureBotAI/NaturalProductMech/blob/main/conf/sources.yaml">Adopted Sources &amp; Manifest</a>
     <div class="count">Source provenance registry and <a href="https://github.com/CultureBotAI/NaturalProductMech/blob/main/data/raw/MANIFEST.yaml">data/raw/MANIFEST.yaml</a></div>

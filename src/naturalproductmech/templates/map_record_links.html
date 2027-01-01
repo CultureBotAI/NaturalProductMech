@@ -1,5 +1,10 @@
 <script>
 const mapRecordRoutes = new Map(Object.entries({{ map_routes | default({}) | tojson }}));
+function mapRow(row, key, fallback) {
+  const id = typeof row?.[key] === "string" ? row[key].trim() : "";
+  const label = typeof row?.label === "string" ? row.label.trim() : "";
+  return {...row, [key]: id, label: label || id || fallback};
+}
 function mapRecordLink(identifier, label) {
   const href = mapRecordRoutes.get(identifier);
   if (!href) return document.createTextNode(label);

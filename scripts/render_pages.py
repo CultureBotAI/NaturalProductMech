@@ -38,6 +38,7 @@ import tempfile
 from collections import Counter
 from datetime import datetime, timezone
 from functools import lru_cache
+from ipaddress import IPv4Address, IPv6Address
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode, urlsplit
@@ -147,13 +148,28 @@ def _web_url(value: str) -> str | None:
         return None
     try:
         parts = urlsplit(value)
-        _ = parts.port  # rejects a malformed port
+        host = parts.hostname
+        if (parts.scheme not in {"http", "https"} or not host
+                or parts.username is not None or parts.password is not None):
+            return None
+        _ = parts.port
+        if parts.netloc.startswith("["):
+            if not re.fullmatch(r"\[[0-9a-fA-F:.]+\](?::[0-9]+)?", parts.netloc):
+                return None
+            IPv6Address(host)
+        else:
+            domain = host.removesuffix(".").encode("idna").decode("ascii")
+            labels = domain.split(".")
+            if len(domain) > 253 or not all(
+                re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label)
+                for label in labels
+            ):
+                return None
+            if re.fullmatch(r"[0-9]+|0[xX][0-9A-Fa-f]*", labels[-1]):
+                IPv4Address(domain)
     except ValueError:
         return None
-    if (parts.scheme.lower() in {"http", "https"} and parts.hostname
-            and parts.username is None and parts.password is None):
-        return value
-    return None
+    return value
 
 
 def curie_url(value: object) -> str | None:
@@ -307,6 +323,12 @@ def reference_link(value: object) -> Markup:
     opens its source; any other text keeps the PMIDs, DOIs and URLs inside it
     followable and is otherwise shown as written.
     """
+    if isinstance(value, Markup):
+        return value
+    if isinstance(value, dict):
+        if not value.get("reference"):
+            return escape(value.get("label") or "Reference unavailable")
+        value = value["reference"]
     if value is None:
         return Markup("")
     text = str(value)
@@ -335,6 +357,8 @@ def template_environment() -> Environment:
                       autoescape=select_autoescape(["html"]),
                       trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True)
     env.globals.update(template_context())
+    env.filters["projection_name"] = lambda value: {"pacmap": "PaCMAP"}.get(
+        str(value or "").strip().lower(), str(value or "").strip().upper())
     env.filters.update(term_link=term_link, reference_link=reference_link,
                        autolink=autolink, code_spans=code_spans)
     return env
@@ -396,18 +420,14 @@ def measurement(item: dict[str, Any]) -> str:
 
 
 def first_reference(item: dict[str, Any]) -> str:
-    for evidence in item.get("evidence") or []:
-        if evidence.get("reference"):
-            return evidence["reference"]
-    return ""
+    values = references(item)
+    return next((reference for reference in values if not isinstance(reference, Markup)),
+                values[0] if values else "")
 
 
 def references(item: dict[str, Any]) -> list[str]:
-    return [
-        evidence["reference"]
-        for evidence in item.get("evidence") or []
-        if evidence.get("reference")
-    ]
+    entries = (row if isinstance(row, dict) else {} for row in item.get("evidence") or [])
+    return [entry.get("reference") or reference_link(entry) for entry in entries]
 
 
 def pathway_endpoints(item: dict[str, Any], singular: str, plural: str) -> list[str]:
@@ -425,20 +445,18 @@ def pathway_endpoint(item: dict[str, Any], singular: str, plural: str) -> str:
 
 def _as_utc(value: object) -> datetime | None:
     """A timezone-aware timestamp in UTC; None for anything else."""
-    if isinstance(value, datetime):
-        moment = value
-    else:
-        try:
-            moment = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
-        except ValueError:
-            return None
-    return moment.astimezone(timezone.utc) if moment.tzinfo else None
+    try:
+        moment = value if isinstance(value, datetime) else datetime.fromisoformat(
+            str(value).strip().replace("Z", "+00:00"))
+        return moment.astimezone(timezone.utc) if moment.tzinfo else None
+    except (ValueError, OverflowError):
+        return None
 
 
 def _stamp(value: object) -> str:
     """An event timestamp as the record writes it: ISO-8601 UTC, Z-suffixed."""
     moment = _as_utc(value)
-    return moment.strftime("%Y-%m-%dT%H:%M:%SZ") if moment else str(value or "")
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ") if moment else ""
 
 
 def curation_history(doc: dict[str, Any]) -> list[dict[str, Any]]:
@@ -485,7 +503,7 @@ def search_identifiers(doc: dict[str, Any]) -> list[str]:
     return list(dict.fromkeys(filter(None, [doc["identifier"],
         (doc.get("chemical_structure") or {}).get("standard_inchi_key"),
         *(doc.get("xrefs") or []),
-        *(s.get("source_id") for s in doc.get("source_concepts") or [])])))
+        *(s.get("source_id") for s in doc.get("source_concepts") or [] if isinstance(s, dict))])))
 
 
 # --- sibling Mechs -------------------------------------------------------------
@@ -497,6 +515,7 @@ SIBLING_SEARCH = {
     "AntibioticMech": "https://culturebotai.github.io/AntibioticMech/pages/browse.html?q=",
     "MediaIngredientMech": "https://culturebotai.github.io/MediaIngredientMech/browser.html?q=",
     "PathwayMech": "https://culturebotai.github.io/PathwayMech/pages/browse.html?q=",
+    "TaxonMech": "https://culturebotai.github.io/TaxonMech/pages/browse.html?q=",
 }
 #: TaxonMech opens only verified, published taxa. PathwayMech names a record page after its
 #: identifier; AntibioticMech files a record under its class directory.
@@ -526,7 +545,8 @@ def _pinned_rows(name: str) -> dict[str, list[dict[str, str]]]:
     if source.exists():
         with source.open(encoding="utf-8", newline="") as stream:
             for row in csv.DictReader(stream, delimiter="\t"):
-                result.setdefault(row["identifier"], []).append(row)
+                if row.get("identifier"):
+                    result.setdefault(row["identifier"], []).append(row)
     return result
 
 
@@ -547,8 +567,9 @@ def _pinned(rows: list[dict[str, str]], link: dict[str, Any], structure: dict[st
     version = link.get("source_version")
     if not isinstance(version, str) or not version.strip():
         return []
-    return [r for r in rows
-            if r["standard_inchi_key"] == structure.get("standard_inchi_key")
+    key = structure.get("standard_inchi_key")
+    return [r for r in rows if isinstance(r, dict) and key and r.get("standard_inchi_key") == key
+            and isinstance(r.get("corpus_commit"), str)
             and r["corpus_commit"].lower().startswith(version.lower())]
 
 
@@ -559,6 +580,7 @@ def related_link(link: dict[str, Any], structure: dict[str, Any]) -> dict[str, A
     pinned commit, never from the identifier alone; without that proof the
     entry stays text.
     """
+    link = link if isinstance(link, dict) else {}
     result = dict(link)
     result.pop("url", None)
     token, separator, note = (link.get("basis") or "").partition(":")
@@ -567,10 +589,10 @@ def related_link(link: dict[str, Any], structure: dict[str, Any]) -> dict[str, A
     result["basis_label"] = token + separator + note
     if link.get("corpus") == "AntibioticMech":
         rows = _pinned(antibiotic_routes().get(link.get("identifier"), []), link, structure)
-        routes = {(ANTIBIOTICMECH_CLASS_DIRS.get(r["antimicrobial_class"]), r["slug"]) for r in rows}
+        routes = {(ANTIBIOTICMECH_CLASS_DIRS.get(r.get("antimicrobial_class")), r.get("slug")) for r in rows}
         if len(routes) == 1:
             category, slug = next(iter(routes))
-            if category:
+            if category and slug:
                 result["url"] = (f"{ANTIBIOTICMECH_PAGES}"
                                  f"{quote(category, safe='')}/{quote(slug, safe='')}.html")
     elif link.get("corpus") == "PathwayMech":
@@ -590,7 +612,7 @@ def bioactivity_target(observation: dict[str, Any]) -> str:
         match = re.search(
             r"(?:^|\. )Target accession (.+?) was left ungrounded because "
             r"PubChem did not provide a UniProtKB accession\.",
-            evidence.get("notes") or "",
+            (evidence.get("notes") or "") if isinstance(evidence, dict) else "",
             re.DOTALL,
         )
         if match:
@@ -627,6 +649,11 @@ def sibling_links(doc: dict[str, Any], producers: list[dict[str, Any]],
     for taxon, taxon_label in list(taxa.items())[:4]:
         name = f"{taxon_label} ({taxon})" if taxon_label else taxon
         links.append({"text": f"TaxonMech: {name}", "url": TAXONMECH_TAXON + taxon})
+    queries = dict.fromkeys(p.get("taxon_label") or p.get("taxon_id") for p in producers[:4]
+                           if p.get("taxon_id") not in taxa)
+    for query in filter(None, queries):
+        links.append({"text": f"Search TaxonMech: {query}",
+                      "url": SIBLING_SEARCH["TaxonMech"] + quote(query, safe="")})
     accessions = dict.fromkeys(c["accession"] for c in clusters if c.get("accession"))
     for accession in list(accessions)[:3]:
         local = str(accession).split(":", 1)[-1]
@@ -732,7 +759,7 @@ def build_record(path: Path, doc: dict[str, Any]) -> dict[str, Any]:
                         if (d.get("status") or "OPEN") == "OPEN"],
         "pathway_steps": steps,
         "graphs": graphs,
-        "source_concepts": [{**s, "url": source_concept_url(s)}
+        "source_concepts": [{**s, "url": source_concept_url(s)} if isinstance(s, dict) else {}
                             for s in doc.get("source_concepts") or []],
         "history": curation_history(doc),
         # The record page's own date: when this record last changed, never
@@ -750,23 +777,28 @@ def build_record(path: Path, doc: dict[str, Any]) -> dict[str, Any]:
 
 def join_text_map(artifact: dict[str, Any], hrefs: dict[str, str]) -> dict[str, Any]:
     """Only show extant owners; never retag an old identity's text embedding."""
-    points = [point for point in artifact["points"] if point[3] in hrefs]
+    points = []
+    for point in artifact["points"]:
+        # Coordinates and category precede the optional record identity and label.
+        if not isinstance(point, list) or len(point) < 3:
+            continue
+        identifier, label = (point[3:5] + [None, None])[:2]
+        if identifier and identifier not in hrefs:
+            continue
+        points.append([*point[:3], identifier or "", label or identifier or "Unnamed compound"])
     return {
         **artifact,
         "points": points,
         "n": len(points),
-        "hrefs": {point[3]: hrefs[point[3]] for point in points},
+        "hrefs": {point[3]: hrefs[point[3]] for point in points if point[3] in hrefs},
     }
 
 
 def load_chemical_map(record_ids: set[str]) -> dict[str, Any] | None:
     """The committed structure-map artifact, or None when it has not been built.
 
-    Checked against the live corpus rather than trusted: an artifact naming a
-    different record set would draw a map of a corpus that no longer exists,
-    and the page gives no hint that anything is stale. Absent is fine and the
-    map page is skipped — `just chemical-map` is a separate, heavier step than
-    `just render`.
+    Row labels can outlive their owner. Only current record IDs get links;
+    the coverage section accounts for current records absent from the artifact.
     """
     if not CHEMICAL_MAP_ARTIFACT.exists():
         return None
@@ -774,14 +806,9 @@ def load_chemical_map(record_ids: set[str]) -> dict[str, Any] | None:
     rows = artifact.get("records")
     if not isinstance(rows, list):
         raise SystemExit(f"{CHEMICAL_MAP_ARTIFACT}: records must be a list")
-    map_ids = {row.get("identifier") for row in rows if isinstance(row, dict)}
-    if map_ids != record_ids or len(rows) != len(record_ids):
-        raise SystemExit(
-            f"{CHEMICAL_MAP_ARTIFACT.relative_to(REPO_ROOT)} names a different record "
-            f"set than the corpus ({len(rows)} vs {len(record_ids)}); "
-            f"regenerate with `just chemical-map`"
-        )
-    return artifact
+    plotted = {row["identifier"] for row in rows
+               if isinstance(row, dict) and isinstance(row.get("identifier"), str)}
+    return {**artifact, "published_ids": record_ids & plotted}
 
 
 def corpus_digest(records: list[tuple[Path, dict[str, Any]]]) -> str:
@@ -1017,16 +1044,6 @@ def build(out_dir: Path) -> tuple[int, int]:
         source_count = sum(1 for value in conf.values()
                            if isinstance(value, dict) and "license" in value)
 
-    (out_dir / "index.html").write_text(env.get_template("index.html").render(
-        root="", total=len(records), source_count=source_count, pathways=pathways,
-        coverage=[(f, coverage.get(f, 0)) for f in COVERAGE_FIELDS],
-        generated_on=gen_on,
-        stats={"producer_claims": producer_claims, "causal": causal_claims,
-               "occurrence_records": occurrence_records},
-        production_quote=PRODUCTION_QUOTE,
-        curation=curation_summary(records, statuses),
-        **common,
-    ), encoding="utf-8")
     (out_dir / "browse.html").write_text(env.get_template("browse.html").render(
         root="", total=len(records), pathways=pathways, **common), encoding="utf-8")
     (out_dir / "schema.html").write_text(env.get_template("schema.html").render(
@@ -1045,6 +1062,7 @@ def build(out_dir: Path) -> tuple[int, int]:
     # The corpus map, when its JSON has been built. Committed and small, so the
     # site renders the historical coordinates only when the artifact is present.
     corpus_map_path = REPO_ROOT / "data" / "embeddings" / "corpus_map.json"
+    artifact = {}
     if corpus_map_path.exists():
         artifact = json.loads(corpus_map_path.read_text(encoding="utf-8"))
         corpus_map = join_text_map(artifact, href_by_identifier)
@@ -1067,12 +1085,13 @@ def build(out_dir: Path) -> tuple[int, int]:
     # The structure map, when its artifact has been built. Skipped rather than
     # half-drawn: `just chemical-map` needs RDKit and UMAP, which `just render`
     # does not, so a checkout that has never run it still renders a whole site.
-    chemical_map = load_chemical_map({doc["identifier"] for _, doc in records})
+    chemical_map = load_chemical_map(set(href_by_identifier))
     if chemical_map is not None:
         (out_dir / "chemical-map.html").write_text(
             env.get_template("chemical_map.html").render(
                 root="", quality=chemical_map["quality"], map_routes=href_by_identifier,
-                unplotted=omissions({r["identifier"] for r in chemical_map["records"]}),
+                plotted_count=len(chemical_map["records"]),
+                unplotted=omissions(chemical_map["published_ids"]),
                 model_version=chemical_map["model_version"],
                 total=len(records), **common),
             encoding="utf-8")
@@ -1086,13 +1105,18 @@ def build(out_dir: Path) -> tuple[int, int]:
                         out_dir / "data" / "chemical-structure-map.json")
 
     sequence_map_path = REPO_ROOT / "data" / "embeddings" / "sequence_map.json"
+    seq_map = {}
     if sequence_map_path.exists():
         seq_map = json.loads(sequence_map_path.read_text(encoding="utf-8"))
-        sequence_ids = {r["id"] for p in seq_map["proteins"] for r in p["records"]}
+        sequence_ids = {
+            row["id"] for protein in seq_map.get("proteins") or [] if isinstance(protein, dict)
+            for row in protein.get("records") or []
+            if isinstance(row, dict) and isinstance(row.get("id"), str)
+        }
         (out_dir / "sequence-map.html").write_text(
             env.get_template("sequence_map.html").render(
                 root="", seq_map=seq_map, total=len(records),
-                map_routes={key: href_by_identifier[key] for key in sequence_ids if key in href_by_identifier},
+                map_routes={key: href_by_identifier[key] for key in href_by_identifier.keys() & sequence_ids},
                 unplotted=omissions(sequence_ids),
                 **common
             ),
@@ -1100,6 +1124,28 @@ def build(out_dir: Path) -> tuple[int, int]:
         )
         (out_dir / "data").mkdir(exist_ok=True)
         shutil.copyfile(sequence_map_path, out_dir / "data" / "sequence_map.json")
+
+    for name, title, available in (
+        ("map.html", "Corpus map", corpus_map_path.exists()),
+        ("chemical-map.html", "Chemical structure map", chemical_map is not None),
+        ("sequence-map.html", "Protein sequence map", sequence_map_path.exists()),
+    ):
+        if not available:
+            (out_dir / name).write_text(env.get_template("map_unavailable.html").render(
+                root="", map_name=title, **common), encoding="utf-8")
+
+    (out_dir / "index.html").write_text(env.get_template("index.html").render(
+        root="", total=len(records), source_count=source_count, pathways=pathways,
+        coverage=[(f, coverage.get(f, 0)) for f in COVERAGE_FIELDS],
+        generated_on=gen_on, has_chemical_map=chemical_map is not None,
+        text_method=artifact.get('method'), sequence_method=seq_map.get('method'),
+        has_sequence_map=sequence_map_path.exists(),
+        stats={"producer_claims": producer_claims, "causal": causal_claims,
+               "occurrence_records": occurrence_records},
+        production_quote=PRODUCTION_QUOTE,
+        curation=curation_summary(records, statuses),
+        **common,
+    ), encoding="utf-8")
 
     record_template = env.get_template("record.html")
     pathway_template = env.get_template("pathway.html")

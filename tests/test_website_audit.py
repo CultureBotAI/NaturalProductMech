@@ -187,7 +187,7 @@ def test_bioactivity_keeps_grounded_target_and_original_notes():
 
 @pytest.mark.parametrize(("producer", "route"), [
     ({"taxon_id": "NCBITaxon:562", "taxon_label": "Escherichia coli"}, "taxon.html?id=NCBITaxon:562"),
-    ({"taxon_label": "A & B"}, None),
+    ({"taxon_label": "A & B"}, "browse.html?q=A%20%26%20B"),
 ])
 def test_taxon_handoff_uses_only_a_published_record(producer, route):
     view = record({"identifier": "CHEBI:1", "producer_organisms": [producer]})

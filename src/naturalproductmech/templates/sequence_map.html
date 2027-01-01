@@ -1,6 +1,8 @@
 {% extends "base.html" %}
+{% set method = seq_map.method | default('', true) | trim | lower %}
+{% set projection = method | projection_name %}
 {% block title %}Protein sequence map (pLM) — NaturalProductMech{% endblock %}
-{% block description %}2D PaCMAP projection of ESM-2 (esm2_t33_650M_UR50D) protein language model embeddings for curated biosynthetic enzymes, causal graph proteins, and molecular targets across NaturalProductMech.{% endblock %}
+{% block description %}2D {% if projection %}{{ projection }} {% endif %}projection of ESM-2 (esm2_t33_650M_UR50D) protein language model embeddings for curated biosynthetic enzymes, causal graph proteins, and molecular targets across NaturalProductMech.{% endblock %}
 {% block wrapclass %} map-page-wrap{% endblock %}
 {% block content %}
 {% include "map_record_links.html" %}
@@ -10,8 +12,8 @@
     <strong>{{ seq_map.n_proteins }} unique proteins</strong> across
     <strong>{{ seq_map.n_records }} natural product records</strong> ({{ seq_map.n_mentions }} protein&ndash;record mentions),
     embedded with <code>{{ seq_map.model }}</code> (revision <code>{{ seq_map.revision }}</code>,
-    {{ seq_map.dim }}-d mean-pooled residue representations) and projected to 2D with
-    <strong>PaCMAP</strong> (<code>n_neighbors={{ seq_map.neighbors }}</code>, mean-centred cosine prep).
+    {{ seq_map.dim }}-d mean-pooled residue representations) and projected to 2D{% if projection %} with
+    <strong>{{ projection }}</strong>{% endif %}{% if method == "pacmap" %} (<code>n_neighbors={{ seq_map.neighbors }}</code>, mean-centred cosine prep){% endif %}.
   </p>
 
   <div class="note">
@@ -85,7 +87,7 @@
       <div class="chemical-map-layout">
         <div class="map-stage">
           <canvas id="seq-canvas" width="960" height="620"
-                  aria-label="Interactive PaCMAP scatter plot of ESM-2 protein sequence embeddings">
+                  aria-label="Interactive {% if projection %}{{ projection }} {% endif %}scatter plot of ESM-2 protein sequence embeddings">
             The interactive plot requires Canvas support.
           </canvas>
           <div id="seq-tooltip" class="map-tooltip" hidden></div>
@@ -232,8 +234,8 @@
     ctx.fillRect(0, 0, state.width, state.height);
     state.visible.forEach((p) => {
       const pt = projected(p);
-      const isSel = state.selected && state.selected.id === p.id;
-      const isHov = state.hovered && state.hovered.id === p.id;
+      const isSel = state.selected === p;
+      const isHov = state.hovered === p;
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, isSel ? 6.5 : isHov ? 5.2 : 3.4, 0, Math.PI * 2);
       ctx.fillStyle = state.colorMap.get(categoryOf(p)) || "#64748b";
@@ -266,10 +268,10 @@
   }
 
   function externalUrl(id) {
-    if (id.startsWith("UniProtKB:")) {
+    if (/^UniProtKB:[A-Za-z0-9_-]+$/.test(id)) {
       return "https://www.uniprot.org/uniprotkb/" + id.slice("UniProtKB:".length) + "/entry";
     }
-    if (id.startsWith("RefSeq:")) {
+    if (/^RefSeq:[A-Za-z0-9_.-]+$/.test(id)) {
       return "https://www.ncbi.nlm.nih.gov/protein/" + id.slice("RefSeq:".length);
     }
     return null;
@@ -289,7 +291,7 @@
       a.textContent = p.id;
       meta.append(a);
     } else {
-      meta.textContent = p.id;
+      meta.textContent = p.id || "Accession unavailable";
     }
     if (p.organism) {
       meta.append(document.createTextNode(` · ${p.organism}`));
@@ -392,7 +394,7 @@
         a.textContent = p.id;
         id.append(a);
       } else {
-        id.textContent = p.id;
+        id.textContent = p.id || "Accession unavailable";
       }
       const organism = document.createElement("td");
       organism.textContent = p.organism || "";
@@ -419,14 +421,14 @@
       const data = await resp.json();
       if (!Array.isArray(data.proteins)) throw new Error("Missing protein list");
       state.data = data;
-      state.proteins = data.proteins.map((p) => ({
-        ...p,
-        _search: [
-          p.id, p.label, p.organism, p.taxon_id, p.primary_group, p.primary_role_label,
-          ...(p.groups || []), ...(p.channels || []),
-          ...(p.records || []).map((r) => `${r.id} ${r.label}`)
-        ].filter(Boolean).join(" ").toLowerCase()
-      }));
+      state.proteins = data.proteins.map((raw) => {
+        const p = mapRow(raw, "id", "Unidentified protein");
+        p.records = (p.records || []).map(r => mapRow(r, "id", "Unnamed compound"));
+        p._search = [p.id, p.label, p.organism, p.taxon_id, p.primary_group, p.primary_role_label,
+          ...(p.groups || []), ...(p.channels || []), ...p.records.map(r => `${r.id} ${r.label}`)]
+          .filter(Boolean).join(" ").toLowerCase();
+        return p;
+      });
       if (state.proteins.length) {
         state.bounds = {
           minX: Math.min(...state.proteins.map((p) => p.x)),
@@ -441,7 +443,8 @@
         opt.textContent = g.replaceAll("_", " ");
         groupSelect.append(opt);
       });
-      (data.roles || []).forEach((role) => {
+      (data.roles || []).forEach((raw) => {
+        const role = mapRow(raw, "id", "Unspecified role");
         const opt = document.createElement("option");
         opt.value = role.id;
         opt.textContent = role.label;

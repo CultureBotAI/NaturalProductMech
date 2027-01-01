@@ -140,6 +140,8 @@ def test_map_table_uses_current_record_route(tmp_path, kind, prefix):
         payload = {"records": [{**point, "identifier": key, "label": key, "path": "wrong.html"}
                                for key in ("known", "retired")]}
         shutil.copyfile(site.TEMPLATES_DIR / "chemical_map.js", tmp_path / "chemical-map.js")
+        payload["records"].append({**point, "identifier": None, "label": "Owner without ID"})
+        del payload["records"][0]["label"]
         page = render("chemical_map.html", quality=artifact["quality"], map_routes=routes)
     else:
         artifact = json.loads((REPO_ROOT / "data/embeddings/sequence_map.json").read_text())
@@ -147,16 +149,21 @@ def test_map_table_uses_current_record_route(tmp_path, kind, prefix):
         payload = {**artifact, "proteins": [{**protein, "records": [
             {**protein["records"][0], "id": key, "label": key, "page": "wrong.html"}
             for key in ("known", "retired")]}]}
+        payload["roles"] = [None, {"id": "role-only"}]
+        del payload["proteins"][0]["id"]
+        payload["proteins"][0]["records"].append({"label": "Owner without ID"})
+        del payload["proteins"][0]["records"][0]["label"]
         page = render("sequence_map.html", seq_map=artifact, map_routes=routes)
     setup = ("history.replaceState = () => {}; window.fetch = async path => ({ok:true, "
-             "json:async () => path.endsWith('chemical-search.json') ? {known:[], retired:[]} : "
+             "json:async () => path.endsWith('chemical-search.json') ? {known:[]} : "
              + json.dumps(payload, ensure_ascii=True).replace("<", "\\u003c") + "});")
     result = probe(tmp_path, page, f"""
         const table = document.getElementById('{prefix}-table');
         table.open = true;
         table.dispatchEvent(new Event('toggle'));
         const body = table.querySelector('tbody');
-        return [body.textContent.includes('retired'), [...body.querySelectorAll('a')]
+        return [body.textContent.includes('retired') && body.textContent.includes('Owner without ID'),
+            [...body.querySelectorAll('a')]
             .filter(a => ['known', 'retired'].includes(a.textContent))
             .map(a => [a.textContent, a.getAttribute('href')])];
     """, setup=setup)

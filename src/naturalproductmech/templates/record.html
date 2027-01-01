@@ -200,7 +200,7 @@ by the corpus tests.</p>
   <td>{{ t.target_label }}{% if t.target_type or t.relation %}<br><span class="mono">{{ t.target_type or '' }}{% if t.relation %} {{ t.relation }}{% endif %}</span>{% endif %}{% if t.protein_examples %}<br><span class="mono">{% for x in t.protein_examples %}{{ x|term_link }}{% if not loop.last %}, {% endif %}{% endfor %}</span>{% endif %}{% if t.notes %}<p class="graph-evidence sub">{{ t.notes|autolink }}</p>{% endif %}</td>
   <td>{{ t.taxon_label or '' }}{% if t.taxon_id %}<br><span class="mono">{{ t.taxon_id|term_link }}</span>{% endif %}</td>
   <td>{{ t.measurement }}</td>
-  <td><span class="mono">{% for item in t.evidence %}{{ item.reference|reference_link }}{% if not loop.last %}<br>{% endif %}{% endfor %}</span><details class="graph-evidence target-evidence"><summary>Evidence detail</summary>{{ source_fields(t.evidence) }}</details></td>
+  <td><span class="mono">{% for item in t.evidence %}{{ item|reference_link }}{% if not loop.last %}<br>{% endif %}{% endfor %}</span><details class="graph-evidence target-evidence"><summary>Evidence detail</summary>{{ source_fields(t.evidence) }}</details></td>
 </tr>
 {% endfor %}
 </table></div>
@@ -220,7 +220,7 @@ by the corpus tests.</p>
 {% if r.related %}
 <h2>Elsewhere in the fleet</h2>
 <ul>{% for link in r.related %}
-<li>{{ link.corpus }} — {% if link.url %}<a class="mono" href="{{ link.url }}">{{ link.identifier }}</a>{% else %}<span class="mono">{{ link.identifier }}</span>{% endif %}
+<li>{{ link.corpus }} — {% if link.url %}<a class="mono" href="{{ link.url }}">{{ link.identifier }}</a>{% else %}<span class="mono">{{ link.identifier or link.label or "Reference unavailable" }}</span>{% endif %}
     ({{ link.relation|lower|replace('_',' ') }}, {{ link.basis_label }})</li>
 {% endfor %}</ul>
 {% endif %}
@@ -248,7 +248,7 @@ record's <span class="mono">curation_history</span> states it. Consecutive ident
 shown once.</p>
 <ol class="history">
 {% for h in r.history %}
-<li><time datetime="{{ h.timestamp }}">{{ h.timestamp }}</time> &middot; <strong>{{ h.action }}</strong> &middot; {{ h.curator }}{% if h.llm_assisted %} <span class="tag">LLM-assisted</span>{% endif %}{% if h.count > 1 %} <span class="sub">({{ h.count }} identical runs since {{ h.first }})</span>{% endif %}
+<li>{% if h.timestamp %}<time datetime="{{ h.timestamp }}">{{ h.timestamp }}</time>{% else %}Unknown time{% endif %} &middot; <strong>{{ h.action }}</strong> &middot; {{ h.curator }}{% if h.llm_assisted %} <span class="tag">LLM-assisted</span>{% endif %}{% if h.count > 1 %} <span class="sub">({{ h.count }} identical runs since {{ h.first }})</span>{% endif %}
 {% if h.changes %}<p>{{ h.changes|autolink }}</p>{% endif %}</li>
 {% endfor %}
 </ol>
@@ -258,7 +258,7 @@ shown once.</p>
 <div class="scroll" role="region" tabindex="0" aria-label="Provenance"><table>
 <tr><th>Source concept</th><th>Source</th><th>Version</th></tr>
 {% for s in r.source_concepts %}
-<tr><td class="mono">{% if s.url %}<a href="{{ s.url }}">{{ s.source_id }}</a>{% else %}{{ s.source_id }}{% endif %}</td><td>{{ s.source }}</td><td>{{ s.source_version }}</td></tr>
+<tr><td class="mono">{% if s.url %}<a href="{{ s.url }}">{{ s.source_id }}</a>{% else %}{{ s.source_id or s.source_label or s.label or "Reference unavailable" }}{% endif %}</td><td>{{ s.source }}</td><td>{{ s.source_version }}</td></tr>
 {% endfor %}
 </table></div>
 <p class="sub">This page is generated from

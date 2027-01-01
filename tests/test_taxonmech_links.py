@@ -15,10 +15,11 @@ BASE = "https://culturebotai.github.io/TaxonMech/pages/"
     ({"taxon_id": "NCBITaxon:101510", "taxon_label": "Published"},
      "taxon.html?id=NCBITaxon:101510", "TaxonMech: Published (NCBITaxon:101510)"),
     ({"taxon_id": "NCBITaxon:101852", "taxon_label": "Missing & absent"},
-     None, "Missing &amp; absent"),
-    ({"taxon_id": "NCBITaxon:101852"}, None, "NCBITaxon:101852"),
+     "browse.html?q=Missing%20%26%20absent", "Search TaxonMech: Missing &amp; absent"),
+    ({"taxon_id": "NCBITaxon:101852"},
+     "browse.html?q=NCBITaxon%3A101852", "Search TaxonMech: NCBITaxon:101852"),
 ])
-def test_producer_handoff_only_links_published_taxa(producer, route, text):
+def test_producer_handoff_distinguishes_records_from_searches(producer, route, text):
     view = record({"identifier": "CHEBI:1", "producer_organisms": [producer]})
     page = render("record.html", r=view)
     assert re.findall(r'href="(https://culturebotai\.github\.io/TaxonMech/[^"]*)"', page) == (
@@ -46,7 +47,10 @@ def test_every_generated_taxonmech_link_has_a_published_destination():
     record_route = BASE + "taxon.html?id="
     linked_ids = set()
     for page in (ROOT / "pages").rglob("*.html"):
-        for _, url, _ in links.findall(page.read_text(encoding="utf-8")):
+        for _, url, label in links.findall(page.read_text(encoding="utf-8")):
+            if url.startswith(BASE + "browse.html?q="):
+                assert label.startswith("Search TaxonMech: ") and url.split("?q=")[1]
+                continue
             assert url.startswith(record_route), (page.name, url)
             linked_ids.add(url.removeprefix(record_route))
     assert linked_ids, "No direct TaxonMech destinations were checked"

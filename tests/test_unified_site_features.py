@@ -75,6 +75,7 @@ VERIFIED_ROUTES = (
     "https://culturebotai.github.io/CellStructureMech/pages/browse.html?q=",
     "https://culturebotai.github.io/HabitatMech/pages/browse.html?q=",
     "https://culturebotai.github.io/TaxonMech/pages/taxon.html?id=NCBITaxon:",
+    "https://culturebotai.github.io/TaxonMech/pages/browse.html?q=",
     "https://culturebotai.github.io/PathwayMech/pages/browse.html?q=",
     "https://culturebotai.github.io/PathwayMech/pages/records/",
     "https://culturebotai.github.io/DUFMech/index.html?q=",
@@ -142,6 +143,8 @@ def test_explore_links_ask_each_sibling_only_what_it_can_answer():
         "https://culturebotai.github.io/AntibioticMech/pages/browse.html?q=AAA-BBB-N",
         "https://culturebotai.github.io/MediaIngredientMech/browser.html?q=CHEBI%3A42",
         "https://culturebotai.github.io/TaxonMech/pages/taxon.html?id=NCBITaxon:562",
+        "https://culturebotai.github.io/TaxonMech/pages/browse.html?q=unpublished",
+        "https://culturebotai.github.io/TaxonMech/pages/browse.html?q=unnamed%20host",
         "https://culturebotai.github.io/PathwayMech/pages/browse.html?q=BGC0002072",
     ]
     minted = {**exact, "identifier": "naturalproductmech:mibig-0123456789"}
@@ -792,9 +795,105 @@ def test_history_uses_utc_order_and_keeps_distinct_seed_metadata():
     dates = ["2026-10-07T01:00:00+02:00", "2026-10-05T23:00:00Z",
              "2026-10-06T22:00:00-02:00"]
     events = [{**seed, "timestamp": stamp, "llm_assisted": flag}
-              for stamp, flag in zip(dates, [False, False, True])]
+              for stamp, flag in zip(dates, [False, False, True], strict=True)]
     history = site.curation_history({"curation_history": events})
     assert [(row["timestamp"], row["count"], row["llm_assisted"]) for row in history] == [
         ("2026-10-07T00:00:00Z", 1, True), ("2026-10-06T23:00:00Z", 2, False)]
     assert history[1]["first"] == dates[1]
     assert [row["timestamp"] for row in events] == dates
+
+
+@pytest.mark.parametrize("url", ["https://a|b.example/path", "https://broken..example/x",
+                                 "https://999.1.2.3/x", "http://[::1]extra/x"])
+def test_bad_hostname_stays_plain_in_references(url):
+    assert site.curie_url(url) is None
+    assert not hrefs(str(site.reference_link(url)))
+    assert not hrefs(str(site.autolink(url)))
+
+
+@pytest.mark.parametrize("timestamp", ["0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00", "undated"])
+def test_unrepresentable_history_uses_unknown_time(timestamp):
+    doc = {"identifier": "CHEBI:1",
+           "curation_history": [{"action": "RECORD_CURATED", "timestamp": timestamp}]}
+    assert site.latest_event(doc["curation_history"]) == ""
+    page = render_record(view(doc))
+    assert "Unknown time" in page and timestamp not in page
+
+
+def test_unpublished_producer_has_a_labelled_search():
+    items = site.sibling_links({"identifier": "local:1"}, [
+        {"taxon_label": "Unknown & other"}, {"taxon_id": "NCBITaxon:101852"}], [])
+    assert [(x["text"], parse_qs(urlsplit(x["url"]).query)["q"]) for x in items] == [
+        ("Search TaxonMech: Unknown & other", ["Unknown & other"]),
+        ("Search TaxonMech: NCBITaxon:101852", ["NCBITaxon:101852"])]
+
+
+def test_partial_text_points_keep_label_without_claiming_a_route():
+    result = site.join_text_map({"points": [[0, 0, 0, None, "Surviving name"], [1, 2, 0, "live"], [1, 2, 0]]},
+                                {"live": "category/live.html"})
+    assert [row[4] for row in result["points"]] == ["Surviving name", "live", "Unnamed compound"]
+    assert result["hrefs"] == {"live": "category/live.html"}
+
+
+def test_missing_map_owner_id_still_builds(tmp_path, monkeypatch):
+    import json
+
+    data = tmp_path / "data/embeddings"
+    data.mkdir(parents=True)
+    (data / "sequence_map.json").write_text(json.dumps({"proteins": [
+        {"label": "Protein without accession", "records": [{"label": "Unidentified owner"}, None]},
+        {"id": "P1"}]}))
+    example = json.loads(site.CHEMICAL_MAP_ARTIFACT.read_text())
+    example["records"] = [{"label": "Unidentified compound"}]
+    chemical = data / "chemical.json"
+    chemical.write_text(json.dumps(example))
+    schema = site.schema_reference()
+    monkeypatch.setattr(site, "schema_reference", lambda: schema)
+    monkeypatch.setattr(site, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(site, "CHEMICAL_MAP_ARTIFACT", chemical)
+    monkeypatch.setattr(site, "load_records", lambda: [])
+    out = tmp_path / "pages"
+    site.build(out)
+    assert (out / "sequence-map.html").is_file() and (out / "chemical-map.html").is_file()
+
+
+def test_incomplete_reference_rows_preserve_labels_without_links():
+    doc = {"identifier": "CHEBI:1",
+           "related_records": [None, {"corpus": "PathwayMech", "label": "Sibling label"}],
+           "source_concepts": [None, {"source": "MIBIG", "source_label": "Source label"}],
+           "producer_organisms": [{"evidence": [None, {"label": "Reference label"}]}]}
+    markup = render_record(view(doc))
+    for label in ("Sibling label", "Source label", "Reference label"):
+        assert label in markup
+        assert not re.search(r"<a[^>]+>[^<]*" + label, markup)
+    assert "Reference unavailable" in markup
+
+
+def test_incomplete_sibling_inventory_never_fabricates_a_route(monkeypatch):
+    ref = {"corpus": "AntibioticMech", "identifier": "CHEBI:1", "source_version": "abc1234"}
+    base = {"standard_inchi_key": "KEY", "corpus_commit": "abc1234", "antimicrobial_class": "OTHER"}
+    for row in (None, {}, base, {**base, "slug": ""}, {**base, "corpus_commit": None}):
+        monkeypatch.setattr(site, "antibiotic_routes", lambda row=row: {"CHEBI:1": [row]})
+        assert "url" not in site.related_link(ref, {"standard_inchi_key": "KEY"})
+
+
+def test_unavailable_map_inputs_keep_navigation_targets(tmp_path, monkeypatch):
+    monkeypatch.setattr(site, "load_records", lambda: [])
+    schema = site.schema_reference()
+    monkeypatch.setattr(site, "schema_reference", lambda: schema)
+    monkeypatch.setattr(site, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(site, "CHEMICAL_MAP_ARTIFACT", tmp_path / "absent.json")
+    out = tmp_path / "site"
+    site.build(out)
+    index = (out / "index.html").read_text()
+    assert "PaCMAP" not in index
+    assert not any(url.startswith("data/") for url in hrefs(index))
+    for path in ("chemical-map.html", "sequence-map.html", "map.html"):
+        markup = (out / path).read_text()
+        assert "browse.html" in hrefs(markup) and "unavailable" in markup.lower()
+
+
+def test_sequence_map_with_no_method_uses_neutral_description():
+    env = site.template_environment()
+    markup = env.get_template("sequence_map.html").render(root="", seq_map={"method": None})
+    assert "PaCMAP" not in markup and "2D projection" in markup
