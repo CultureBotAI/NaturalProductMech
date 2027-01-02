@@ -48,8 +48,8 @@ just seed-apply [--prune]       # --prune only when stale records should be remo
 [docs/agents/tooling.md](docs/agents/tooling.md) has its details, one-line notes
 on the other recipes (`report`, `docs-stats`, `report-label-drift`,
 `source-queue`, `worklist`, `review-queue`, `new-history`, `chemical-map`,
-`embed`) and what separates the structure map from the text map: read it before
-interpreting or presenting either map. Read
+`check-text-map`, `text-map`) and how to interpret the structure and
+text maps. Read it before presenting either map. Read
 [docs/agents/upstream-refresh.md](docs/agents/upstream-refresh.md) before any
 `extract-*` recipe, `data/raw/` inventory refresh or sibling-pin advance.
 

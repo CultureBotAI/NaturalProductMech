@@ -36,24 +36,28 @@ and why — NCBITaxon above all — is in `conf/id_label_targets.yaml`.
 
 ## Structure and text maps
 
-The chemical map uses chiral Morgan fingerprints and Tanimoto distance.
-The corpus map shows similarity of record descriptions, including filing
-pathways. Both the build and the check use
+The [chemical structure map](../../pages/chemical-map.html) uses chiral
+Morgan fingerprints and Tanimoto distance. The
+[protein sequence map](../../pages/sequence-map.html) is separate. The [corpus map](../../pages/map.html) compares the text of
+record descriptions, including filing pathways. Its build and check use
 `src/naturalproductmech/text_map_inputs.py` to assemble those descriptions.
 
 Run `just check-text-map` to count changed descriptions, additions and
-removals. In `just qc`, ordinary edits are informational and the check
-rejects damaged maps or a different encoder without loading model weights.
-Refresh when fewer than 95% of current records have a point or when you
-want the coordinates to reflect revised descriptions.
+removals. This check runs in `just qc` without loading model weights. It
+fails for a damaged map, a different encoder or fewer than 95% of current
+records with a point. Refresh to restore coverage or to reflect revised
+descriptions in the coordinates.
 The page uses live labels and filing pathways at the saved positions.
 
 To refresh the text map, use `just text-map` with Python 3.13 and the
-locked `conf/embedding-runtime` environment. The first run needs the
+[locked runtime](https://github.com/CultureBotAI/culturebotai-claw/blob/main/src/kg_microbe_governance/artifacts/embedding-runtime/README.md)
+in `conf/embedding-runtime`. The first run needs the
 pinned BAAI/bge-large-en-v1.5 weights. With a populated cache, set
 `HF_HUB_OFFLINE=1` to avoid network access. The optional `--device`
 argument accepts `cpu`, `mps` or `cuda`. Keep the input text, reusable
 vectors and projection under the ignored `.temp/text-map/` directory.
+After editing descriptions, rerun `just text-map` from the repository root
+to reuse unchanged vectors.
 The command checks the full projection against the inputs and vectors,
 rereads the records, then atomically replaces
 `data/embeddings/corpus_map.json`. Run `just check-text-map` and
