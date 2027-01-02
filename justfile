@@ -208,7 +208,15 @@ worklist *args:
 review-queue *args:
     uv run python scripts/curation_worklist.py --review-records --limit 0 {{args}}
 
-# Retired. The historical text map remains viewable with just render.
+# Refresh all descriptions and coordinates with the isolated, locked model runtime.
+text-map *args:
+    uv run --locked --project conf/embedding-runtime python -m scripts.text_map build {{args}}
+
+# Compare per-record text hashes and point coverage without loading the model.
+check-text-map:
+    uv run --locked python -m scripts.text_map check
+
+# Retired legacy entry points. Use just text-map for a verified refresh.
 embed *args:
     @echo 'Legacy text-map generation is retired. Use the shared locked text-map pipeline (scripts/embedding_pipeline.py). See docs/agents/tooling.md for prerequisites.' >&2
     @exit 1

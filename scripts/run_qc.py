@@ -56,6 +56,11 @@ COMMANDS = [
         "Closed-mode validation checks every record's shape, including unknown fields.",
     ),
     (
+        "text map",
+        [sys.executable, "-m", "scripts.text_map", "check"],
+        "Each plotted record must still have the description used for its coordinates.",
+    ),
+    (
         "generated site",
         [sys.executable, "scripts/render_pages.py", "--check"],
         "pages/ is in step with the corpus. The site is committed, so it goes stale "

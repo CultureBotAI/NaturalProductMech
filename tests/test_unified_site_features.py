@@ -662,7 +662,23 @@ def test_text_map_names_every_record_it_leaves_out(loaded):
     for identifier in missing:
         assert identifier in coverage and records[identifier] in hrefs(coverage), identifier
     dropped = sum(1 for point in artifact["points"] if point[3] not in records)
-    assert f"{dropped} point" in coverage
+    if dropped:
+        assert f"{dropped} point" in coverage
+    else:
+        assert "omitted" not in coverage
+
+
+def test_text_map_reports_missing_records_and_obsolete_identifiers():
+    rendered = site.template_environment().get_template("map.html").render(
+        root="", map={"n": 1, "classes": [], "model": "example", "method": "pacmap", "hrefs": {}},
+        map_json="{}", total=2, plotted_count=1, dropped=1,
+        unplotted=[{"identifier": "test:2", "href": "sample/missing.html", "label": "Missing"}],
+    )
+    coverage = between(rendered, 'id="map-coverage"', "</p>")
+    assert "1 of the 2 published records are plotted." in coverage
+    assert "test:2" in coverage and hrefs(coverage) == ["sample/missing.html"]
+    assert "1 point omitted" in coverage
+    assert "Map generated" not in coverage
 
 
 # ---------------------------------------------------------------------------
