@@ -1,5 +1,6 @@
 // Check the alkaloid tree Pages pilot in Chromium (2026-12-15).
 // Input: a served alkaloids/index.html URL. Output: verified widths and record links.
+const checkTreeSkip = require("./tree_skip_check.cjs");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
@@ -111,6 +112,7 @@ async function main() {
   const categoryURL = new URL(process.argv[2]).href;
   const browser = await chromium.launch({ channel: "chrome" });
   try {
+    await checkTreeSkip(browser, new URL("tree/index.html#group=Alkaloids&category=Tryptophan+alkaloids&page=2", categoryURL));
     for (const width of [1280, 320]) await verify(browser, categoryURL, width);
     await verifyPortableLinks(browser);
   } finally {
