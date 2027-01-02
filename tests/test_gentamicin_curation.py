@@ -38,9 +38,9 @@ def test_pinned_decisions_affect_only_the_reviewed_fields():
         assert producer["evidence"].pop()["evidence_type"] == "CURATOR_INFERENCE"
         if bgc.endswith("0696"):
             assert new["xrefs"] == ["npatlas:NPA09026"]
-            new["xrefs"].append("pubchem:72396")
+            assert old["xrefs"] == new["xrefs"]
             assert "bioactivities" not in new
-            new["bioactivities"] = old["bioactivities"]
+            assert "bioactivities" not in old  # also withheld without the row-specific decision
             assert {d["discussion_id"] for d in new.pop("discussions")} == {
                 "source-xref-exclusion-BGC0000696-1-pubchem-72396", "source-bioassay-exclusion-72396-1195"}
         assert old == new

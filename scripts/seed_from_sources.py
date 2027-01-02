@@ -94,6 +94,7 @@ from naturalproductmech.grading import (  # noqa: E402
     grade_production,
     load_evidence_map,
 )
+from naturalproductmech.pubchem import compound_keys, dose_listing  # noqa: E402
 from naturalproductmech.validation.write_validated import (  # noqa: E402
     ValidationFailedError,
     write_validated_natural_product,
@@ -801,6 +802,7 @@ def build_records(inventories: dict[str, list[dict[str, str]]]) -> list[dict[str
         inventories.get("lotus_occurrences") or [],
         inventories.get("lotus_occurrence_exclusions") or [])
     applied_lotus_exclusions: set[tuple[str, str, str]] = set()
+    pubchem = compound_keys(inventories.get("pubchem_compound_keys"))
     assay_exclusions = load_bioassay_exclusions(
         inventories.get("pubchem_bioassay") or [],
         inventories.get("pubchem_bioassay_exclusions") or [])
@@ -937,8 +939,15 @@ def build_records(inventories: dict[str, list[dict[str, str]]]) -> list[dict[str
     # positive calls, with ChEMBL-deposited rows excluded on licence.
     assays_by_key: dict[str, list[dict[str, str]]] = defaultdict(list)
     for row in inventories.get("pubchem_bioassay") or []:
-        if row.get("aid"):
-            assays_by_key[row["standard_inchi_key"]].append(row)
+        if not row.get("aid"):
+            continue
+        # Preserve pinned exclusion discussions even when identity also fails.
+        key = row["standard_inchi_key"]
+        if assay_key(row) not in assay_exclusions and (
+            dose_listing(row) or pubchem.get(row["cid"]) != key
+        ):
+            continue
+        assays_by_key[key].append(row)
 
     # The sibling corpus, pinned. A compound in both keeps its antimicrobial
     # mechanism there and is linked from here, never copied.
@@ -1493,6 +1502,8 @@ def build_records(inventories: dict[str, list[dict[str, str]]]) -> list[dict[str
         xrefs = [x for x in xrefs if x != doc["identifier"]]
         if any(decision["xref"] in xrefs for decision in excluded_xrefs):
             raise ValueError("excluded xref reintroduced by another source row; adjudicate all assertions")
+        xrefs = [x for x in xrefs if not x.startswith("pubchem:")
+                 or pubchem.get(x.removeprefix("pubchem:")) == key]
         if xrefs:
             doc["xrefs"] = xrefs
         if producers:

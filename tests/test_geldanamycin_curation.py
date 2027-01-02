@@ -28,13 +28,10 @@ def test_pinned_decisions_do_not_transfer_activity_or_change_source_claims():
     for old, new in zip(baseline, after, strict=True):
         key = new["chemical_structure"]["standard_inchi_key"]
         if key == QS:
-            assert old["xrefs"] == ["npatlas:NPA019914", "pubchem:5288382"]
+            assert old["xrefs"] == ["npatlas:NPA019914"]
             assert new["xrefs"] == ["npatlas:NPA019914"]
-            assert len(old["bioactivities"]) == 14
+            assert "bioactivities" not in old and "bioactivity_summary" not in old
             assert "bioactivities" not in new and "bioactivity_summary" not in new
-            old["xrefs"].remove("pubchem:5288382")
-            old.pop("bioactivities")
-            old.pop("bioactivity_summary")
             assert len(new.pop("discussions")) == 15
         else:
             assert key == QTQ and "bioactivities" not in new

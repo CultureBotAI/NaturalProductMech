@@ -211,10 +211,36 @@ this table does not repair an xref, establish a replacement compound, or screen
 other rows for identity or protocol validity. Source refreshes require renewed
 adjudication if any pinned field changes. Canary, reproduction and full QC apply.
 
-The initial decision concerns gentamicin's nonexact CID72396/AID1195 dose-data
-flag. It is not a general exclusion of assays typed `Other`, nor an audit of
-every AID1195 row. Importer-level identity and protocol validation remain
-separate work.
+## Exact PubChem links and assay attribution
+
+Use the complete Standard InChIKey in `data/raw/pubchem_compound_keys.tsv`.
+A missing key, a stereochemical difference or any other mismatch withholds
+the CID xref. A historical assay also needs an exact match between its
+stored key and the CID property. Keep the raw row, including its original
+outcome and attribution. Never move a result to a different record based on
+the CID alone. Apply this filter before the observation cap and summaries.
+Existing row-specific exclusions still carry their original discussions.
+
+For a refresh, collect the decimal CIDs from MIBiG `database_ids` and the
+historical BioAssay `cid` column. Deduplicate and sort numerically. POST
+`cid=` followed by the comma-separated list, without a final newline, to
+[PubChem PUG REST](https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/cid/property/InChIKey/JSON).
+Require one returned property object per requested CID. Record `CID` and
+`InChIKey` in numeric order as tab-separated UTF-8 with LF endings and the
+existing header. An absent InChIKey is a quoted empty field. Keep the request
+and response hashes, retrieval date, file hash, row and byte counts together
+in the manifest. Review differences before reseeding. A repeated CID in the
+property file is an error. Several local records can cite one CID in source
+data, but only an exact owner can use it, irrespective of filename order.
+
+The importer rechecks the live property before requesting new summaries.
+A historical row for another key does not complete that request. AID 1195
+version 1 is an administrative dose listing. The [EPA protocol](https://pubchem.ncbi.nlm.nih.gov/rest/pug/assay/aid/1195/description/JSON)
+marks all listed substances active. Its archived description is
+`reviews/evidence/20261013-gentamicin/artifacts/46f9fb85cc77d324-assay1195.json.gz`.
+Keep these rows as dose metadata in the raw TSV only. Stop for review if the
+protocol, version, depositor or expected listing fields change. Other assays
+of type `Other` remain eligible. These checks confer no scientific review status.
 
 ## LOTUS occurrence exclusions
 

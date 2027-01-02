@@ -18,6 +18,8 @@
   const selection = document.getElementById("map-selection");
   const results = document.getElementById("map-results");
   const tooltip = document.getElementById("map-tooltip");
+  const table = document.getElementById("map-table");
+  const emptySelection = selection.innerHTML;
 
   // NPClassifier's seven pathways plus UNCLASSIFIED. The pathway is the
   // corpus's filing decision and it is COMPUTED, so this colours by what the
@@ -41,7 +43,11 @@
   const state = {
     records: [],
     byId: new Map(),
+    points: [],
+    pathwayRows: [],
     visible: [],
+    tableRows: [],
+    plottedMatches: [],
     selected: null,
     hovered: null,
     bounds: null,
@@ -141,19 +147,11 @@
     return closest;
   }
 
-  function link(path, text, className = "") {
-    const anchor = document.createElement("a");
-    anchor.href = path;
-    anchor.textContent = text;
-    if (className) anchor.className = className;
-    return anchor;
-  }
-
   function selectRecord(record, updateUrl = true) {
     state.selected = record;
     selection.replaceChildren();
     const heading = document.createElement("h2");
-    heading.append(link(record.path, record.label));
+    heading.append(mapRecordLink(record.identifier, record.label));
     const identity = document.createElement("p");
     identity.className = "meta";
     identity.textContent = record.identifier;
@@ -178,11 +176,13 @@
     record.neighbors.forEach((neighbor) => {
       const target = state.byId.get(neighbor.identifier);
       const item = document.createElement("li");
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "map-neighbor-select";
-      button.textContent = target ? target.label : neighbor.identifier;
-      button.addEventListener("click", () => selectRecord(target));
+      const button = document.createElement(target ? "button" : "span");
+      if (target) {
+        button.type = "button";
+        button.className = "map-neighbor-select";
+        button.addEventListener("click", () => selectRecord(target));
+      }
+      button.textContent = target ? target.label : neighbor.label || neighbor.identifier || "Unnamed compound";
       const distance = document.createElement("span");
       distance.textContent = `distance ${neighbor.distance.toFixed(3)}`;
       item.append(button, distance);
@@ -198,24 +198,38 @@
     draw();
   }
 
-  function updateResults() {
+  // Search narrows the table and the list of selectable points. Keep the
+  // whole selected pathway on the canvas for context.
+  function applySearch() {
+    resultLimit = 20;
     const query = search.value.trim().toLocaleLowerCase();
+    state.tableRows = query
+      ? state.pathwayRows.filter((record) => record.search.includes(query))
+      : state.pathwayRows;
+    state.plottedMatches = query ? state.tableRows.filter(hasPosition) : state.visible;
+    updateResults();
+    renderTable();
+  }
+
+  function updateResults() {
     results.replaceChildren();
     showMore.hidden = true;
     resultCount.textContent = "";
-    if (!query) {
+    if (!search.value.trim()) {
       const item = document.createElement("li");
       item.textContent = "Enter a name, synonym, or identifier.";
       results.append(item);
       return;
     }
-    const matches = state.visible.filter((record) => record.search.includes(query));
-    const noun = matches.length === 1 ? "compound" : "compounds";
-    resultCount.textContent = `${matches.length} matching ${noun}; ${Math.min(matches.length, resultLimit)} shown.`;
+    const matches = state.plottedMatches;
+    const total = state.tableRows.length;
+    const noun = total === 1 ? "compound" : "compounds";
+    resultCount.textContent = `${total} matching ${noun} in the table. ` +
+      `${matches.length} plotted (${Math.min(matches.length, resultLimit)} listed).`;
     showMore.hidden = matches.length <= resultLimit;
     if (!matches.length) {
       const item = document.createElement("li");
-      item.textContent = "No visible compounds match.";
+      item.textContent = total ? "See the table below for matches without coordinates." : "No compounds match.";
       results.append(item);
       return;
     }
@@ -233,19 +247,44 @@
   }
 
   function applyFilters() {
-    resultLimit = 20;
     const selectedClass = classFilter.value;
-    state.visible = state.records.filter(
+    state.pathwayRows = state.records.filter(
       (record) => !selectedClass || record.np_pathway === selectedClass
     );
+    state.visible = state.pathwayRows.filter(hasPosition);
     if (state.selected && !state.visible.includes(state.selected)) {
       state.selected = null;
       selection.innerHTML = "<h2>Select a compound</h2><p>The previous selection is hidden by the class filter.</p>";
     }
-    status.textContent = `Showing ${state.visible.length} of ${state.records.length} compounds.`;
+    status.textContent = `Showing ${state.visible.length} of ${state.points.length} plotted compounds.`;
     rebuildLegend();
-    updateResults();
+    applySearch();
     draw();
+  }
+
+  function renderTable() {
+    if (!table || !table.open) return;
+    const rows = document.createDocumentFragment();
+    state.tableRows.forEach((record) => {
+      const row = document.createElement("tr");
+      const name = document.createElement("th");
+      name.scope = "row";
+      name.append(mapRecordLink(record.identifier, record.label));
+      if (!hasPosition(record)) name.append(" (no coordinates)");
+      const cells = [record.identifier, record.np_pathway.replaceAll("_", " ").toLowerCase(),
+        record.structure_input, String(record.fragment_count)].map((text, index) => {
+        const cell = document.createElement("td");
+        if (index === 0) cell.className = "mono";
+        cell.textContent = text;
+        return cell;
+      });
+      row.append(name, ...cells);
+      rows.append(row);
+    });
+    document.getElementById("map-table-body").replaceChildren(rows);
+    document.getElementById("map-table-count").textContent =
+      `${state.tableRows.length} of ${state.records.length} table rows · ` +
+      `${state.plottedMatches.length} of ${state.points.length} plotted compounds`;
   }
 
   function showTooltip(event, record) {
@@ -268,22 +307,16 @@
       const aliasesResponse = await fetch(root.dataset.identifiers);
       if (!aliasesResponse.ok) throw new Error(`Identifier index HTTP ${aliasesResponse.status}`);
       const aliases = await aliasesResponse.json();
-      if (Object.keys(aliases).length !== artifact.records.length || artifact.records.some(
-        (record) => !Array.isArray(aliases[record.identifier]) || aliases[record.identifier].some(
-          (value) => typeof value !== "string"))) throw new Error("Identifier index does not match map records");
-      state.records = artifact.records.map((record) => ({
-        ...record,
-        search: [record.identifier, record.label, record.compound_classes, ...record.synonyms, ...aliases[record.identifier]]
-          .join("\n").toLocaleLowerCase()
-      }));
-      state.records.forEach((record) => state.byId.set(record.identifier, record));
-      state.visible = state.records.slice();
-      state.bounds = {
-        minX: Math.min(...state.records.map((record) => record.x)),
-        maxX: Math.max(...state.records.map((record) => record.x)),
-        minY: Math.min(...state.records.map((record) => record.y)),
-        maxY: Math.max(...state.records.map((record) => record.y))
-      };
+      state.records = artifact.records;
+      const byIdentifier = new Map(Object.entries(aliases));
+      state.records.forEach(record => {
+        const names = byIdentifier.get(record.identifier) || [];
+        record.search = [record.identifier, record.label, record.compound_classes, ...record.synonyms,
+          ...names].join("\n").toLocaleLowerCase();
+        if (record.identifier) state.byId.set(record.identifier, record);
+      });
+      state.points = state.records.filter(hasPosition);
+      state.bounds = mapBounds(state.points);
       [...new Set(state.records.map((record) => record.np_pathway))]
         .sort()
         .forEach((name) => {
@@ -321,9 +354,8 @@
   }
 
   search.addEventListener("input", () => {
-    resultLimit = 20;
     syncUrl();
-    updateResults();
+    applySearch();
   });
   showMore.addEventListener("click", () => { resultLimit += 20; updateResults(); });
   classFilter.addEventListener("change", () => {
@@ -335,10 +367,15 @@
     rebuildLegend();
     draw();
   });
+  if (table) table.addEventListener("toggle", renderTable);
   reset.addEventListener("click", () => {
     search.value = "";
     classFilter.value = "";
     colorMode.value = "class";
+    // Reset clears the selection with the filter, rather than leaving the
+    // panel saying a filter that no longer applies hid it.
+    state.selected = null;
+    selection.innerHTML = emptySelection;
     const url = new URL(window.location.href);
     url.searchParams.delete("id");
     url.searchParams.delete("q");
