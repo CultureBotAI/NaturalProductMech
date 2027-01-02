@@ -130,7 +130,7 @@ versioned input. Pick the narrowest reproducible path that covers the compound:
   an extractor so `conf/sources.yaml`, `SourceEnum`, `data/raw/`,
   `data/raw/MANIFEST.yaml`, `ATTRIBUTION.md`, source concepts, structures and
   provenance reproduce offline. Check `curation/source_queue.tsv` first: a
-  source whose `redistribution` is `NON_COMMERCIAL`, `SHARE_ALIKE` or
+  source whose `redistribution` is `NONCOMMERCIAL`, `SHARE_ALIKE` or
   `RESTRICTED` (NPAtlas, ChEMBL, the Dictionary of Natural Products) cannot
   emit a record no matter how good its entry is.
 - **Present only in a primary paper.** Add a reproducible direct-curator

@@ -33,7 +33,7 @@ def test_cas_common_chemistry_is_recorded_as_blocked_non_commercial_in_source_qu
     assert "cas-common-chemistry" in rows
     row = rows["cas-common-chemistry"]
     assert row["use"] == "CURATE_ONLY"
-    assert row["redistribution"] == "NON_COMMERCIAL"
+    assert row["redistribution"] == REDISTRIBUTION_CLASS == "NONCOMMERCIAL"
     assert row["status"] == "BLOCKED"
     assert row["verified_on"] == "2026-11-09"
 

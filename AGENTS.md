@@ -131,8 +131,10 @@ category reviews, read [docs/record-reviews.md](docs/record-reviews.md).
   production claims and computed classes presented as assertions.
 - `source-queue` checks redistribution terms and the producer or occurrence scope of each candidate.
 - `curate-yaml-record` checks identity, stereochemistry, producer, BGC and activity evidence before validated edits.
-- `review-yaml-record` checks identity, sources, evidence placement, completeness and needed corrections.
+- `review-yaml-record` checks identity, sources, evidence placement and completeness, then reports
+  needed corrections without editing the record.
 - `review-yaml-category` checks membership, lump or split decisions and systemic follow-up.
+- `naturalproductmech-evolve-workflow` maintains the recurring workflow profile and its optional schema extension.
 
 Before grounding proteins, enzymes or complexes in `biosynthetic_pathway`, `molecular_targets`
 or `causal_graphs`, read [add-proteins-to-graphs](.claude/skills/add-proteins-to-graphs/SKILL.md).
@@ -145,7 +147,7 @@ inline `causal_graphs` and components referenced through `causal_graph_refs`.
 
 Candidates live in `curation/source_queue.tsv`, ranked by the corpus gap they
 close. The checker enforces: a source cannot be ADOPTED while its redistribution
-terms are UNVERIFIED; a source with RESTRICTED, SHARE_ALIKE or NON_COMMERCIAL
+terms are UNVERIFIED; a source with RESTRICTED, SHARE_ALIKE or NONCOMMERCIAL
 terms cannot be seeded; a `compound → taxon` source must declare whether it
 fills `producer_organisms` or `occurrences`. Adoption is a pull request that
 adds the extractor path, the committed inventory, its manifest entry and its

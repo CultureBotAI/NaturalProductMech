@@ -108,7 +108,7 @@ licence page — not a summary, not a memory, not another database's claim about
 it, and not the research report's summary of it unless the report quotes the
 page. Record the date in `verified_on`. `scripts/check_source_queue.py` refuses
 an ADOPTED row whose terms are unverified, and refuses a `SEED` adoption under
-`RESTRICTED`, `SHARE_ALIKE` or `NON_COMMERCIAL` terms.
+`RESTRICTED`, `SHARE_ALIKE` or `NONCOMMERCIAL` terms.
 
 Also establish, and write into `rationale`:
 
