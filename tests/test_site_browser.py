@@ -170,6 +170,26 @@ def test_sequence_search_waits_for_data(tmp_path, success):
     assert result["waiting"]
 
 
+@pytest.mark.parametrize("width", [390, 1280])
+def test_overview_product_name_and_identifier_fit_the_box(tmp_path, width):
+    path = site.CORPUS_DIR / "terpenoids/10-oxodehydrodihydrobotrydial.yaml"
+    doc = yaml.safe_load(path.read_text())
+    record = render("record.html", r=site.build_record(path, doc), root="")
+    frame = f'<iframe width="{width}" height="844" srcdoc="{escape(record)}"></iframe>'
+    info = probe(tmp_path, f"<!doctype html><html><head></head><body>{frame}</body></html>", """
+        const doc = document.querySelector("iframe").contentDocument;
+        await doc.fonts.ready;
+        const svg = doc.querySelector(".mechanism-graph-wrap svg");
+        const box = svg.querySelectorAll("rect")[2].getBoundingClientRect();
+        const labels = [...svg.querySelectorAll("text")].slice(7, 9);
+        return labels.map(label => {
+          const bounds = label.getBoundingClientRect();
+          return [label.textContent, bounds.left >= box.left && bounds.right <= box.right];
+        });
+    """)
+    assert info == [[doc["label"], True], [doc["identifier"], True]]
+
+
 @pytest.mark.parametrize("width", [320, 390])
 @pytest.mark.parametrize("slug", ["dehydrohistidyltryptophanyldiketopiperazine", "anisomycin"])
 def test_linked_tags_fit_phone(tmp_path, slug, width, monkeypatch):
