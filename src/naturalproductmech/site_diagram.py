@@ -37,6 +37,90 @@ def reviewed_diagram(record_id: str, graph: dict):
     return None
 
 
+# Each predicate sits over a private horizontal run leaving its subject.
+# The next column's arrowheads occupy a separate strip, even at maximum fan-in.
+_BOX_WIDTH = 236
+_PADDING = 12
+_CHAR_WIDTH = 8
+_PORT_GAP = 34
+_HEADROOM = 20
+_TRACK_GAP = 14
+
+
+def _layout(pairs: list[tuple[str, str]], lengths: list[int], lines: dict[str, list[str]]):
+    """Allocate the ports and track space first, then route the arrows between them."""
+    outgoing, incoming = defaultdict(list), defaultdict(list)
+    for i, (a, b) in enumerate(pairs):
+        outgoing[a].append(i)
+        incoming[b].append(i)
+
+    nodes = list(lines)
+    levels = {}
+    seeds = [key for key in nodes if not incoming[key]]
+    for seed in seeds + nodes:
+        if seed in levels:
+            continue
+        levels[seed] = 0
+        queue = deque([seed])
+        while queue:
+            source = queue.popleft()
+            for i in outgoing[source]:
+                target = pairs[i][1]
+                if target not in levels:
+                    levels[target] = levels[source] + 1
+                    queue.append(target)
+
+    # Each edge has its own departure and arrival columns and its own row above
+    # the nodes. The gaps grow with the number of tracks on either side.
+    strips = defaultdict(int)
+    exits, entries = defaultdict(int), defaultdict(int)
+    tracks = []
+    for (a, b), length in zip(pairs, lengths, strict=True):
+        start, end = levels[a], levels[b]
+        strips[start] = max(strips[start], length + 32)
+        exits[start] += _TRACK_GAP
+        entries[end] += _TRACK_GAP
+        tracks.append((exits[start], entries[end]))
+
+    columns = []
+    width = 0
+    for level in range(max(levels.values()) + 1):
+        x = width + entries[level] + _HEADROOM + 24
+        columns.append(x)
+        width = x + _BOX_WIDTH + strips[level] + exits[level] + 24
+
+    # Earlier routes take the outer row across a gap, so parallel edges nest.
+    first_lane = 24
+    top = first_lane + len(tracks) * _TRACK_GAP
+    next_y = [top] * len(columns)
+    boxes = {}
+    starts, ends = {}, {}
+    for key in nodes:
+        level = levels[key]
+        degree = max(len(outgoing[key]), len(incoming[key]))
+        height = max(92, 40 + len(lines[key]) * 17, degree * _PORT_GAP + 20)
+        y = next_y[level]
+        boxes[key] = columns[level], y, height
+        next_y[level] += height + 32
+        for ports, indices in ((starts, outgoing[key]), (ends, incoming[key])):
+            first = y + (height - (len(indices) - 1) * _PORT_GAP) // 2
+            for offset, i in enumerate(indices):
+                ports[i] = first + offset * _PORT_GAP
+
+    routes = []
+    for i, (a, b) in enumerate(pairs):
+        sx, sy = boxes[a][0] + _BOX_WIDTH, starts[i]
+        tx, ty = boxes[b][0], ends[i]
+        run = strips[levels[a]]
+        out_track, in_track = tracks[i]
+        right = sx + run + out_track
+        left = tx - _HEADROOM - in_track
+        lane = first_lane + i * _TRACK_GAP
+        path = f"M{sx},{sy} L{right},{sy} L{right},{lane} L{left},{lane} L{left},{ty} L{tx},{ty}"
+        routes.append((path, sx + run / 2, sy - 10))
+    return boxes, routes, width, max(next_y)
+
+
 def graph_svg(graph: dict, instance: str = "graph") -> Markup:
     """Render every supplied node and directed edge, including cycles/isolates.
 
@@ -59,45 +143,43 @@ def graph_svg(graph: dict, instance: str = "graph") -> Markup:
         + sha256((str(instance) + json.dumps(graph, sort_keys=True, default=str)).encode()).hexdigest()[:16]
     )
     title = str(graph.get("title") or graph.get("graph_id") or "Mechanism graph")
-    children: dict[str, list[str]] = defaultdict(list)
-    indegree = dict.fromkeys(nodes, 0)
-    for edge in edges:
-        a, b = str(edge["subject"]), str(edge["object"])
-        children[a].append(b)
-        indegree[b] += 1
-    levels: dict[str, int] = {}
-    seeds = [n for n in nodes if not indegree[n]]
-    for seed in seeds + list(nodes):
-        if seed in levels:
-            continue
-        levels[seed] = 0
-        queue = deque([seed])
-        while queue:
-            source = queue.popleft()
-            for target in children[source]:
-                if target not in levels:
-                    levels[target] = levels[source] + 1
-                    queue.append(target)
-    lines = {key: textwrap.wrap(str(n.get("label") or key), 29) or [key] for key, n in nodes.items()}
-    box_h = max(76, 40 + max(map(len, lines.values())) * 17)
-    box_w, column_gap, row_gap = 236, 180, 90
-    rows: dict[int, int] = defaultdict(int)
-    positions = {}
-    for key in nodes:
-        level = levels[key]
-        positions[key] = (60 + level * (box_w + column_gap), 70 + rows[level] * (box_h + row_gap))
-        rows[level] += 1
-    width = max(x for x, _ in positions.values()) + box_w + 100
-    height = max(y for _, y in positions.values()) + box_h + 100
-    # The longest back-edge excursion gets space inside the viewBox.
-    height += len(edges) * 10
+    pairs = [(str(edge["subject"]), str(edge["object"])) for edge in edges]
+    predicates = [str(edge.get("predicate") or "related to") for edge in edges]
+    lengths = [7 * len(predicate) for predicate in predicates]
+    # Match the wrapping budget to the SVG advance even for wide glyphs.
+    inner_width = _BOX_WIDTH - 2 * _PADDING
+    lines = {
+        key: textwrap.wrap(str(node.get("label") or key), inner_width // _CHAR_WIDTH) or [key]
+        for key, node in nodes.items()
+    }
+    boxes, routes, width, height = _layout(pairs, lengths, lines)
+    edge_markup = []
+    for edge, (a, b), predicate, length, (path, lx, ly) in zip(
+        edges, pairs, predicates, lengths, routes, strict=True
+    ):
+        evidence = "; ".join(
+            str(e.get("reference", "")) for e in edge.get("evidence", []) if isinstance(e, dict)
+        )
+        details = f"{nodes[a].get('label', a)} — {predicate} → {nodes[b].get('label', b)}"
+        if evidence:
+            details += "; Evidence: " + evidence
+        edge_markup += [
+            f'<g class="graph-edge" tabindex="0" role="group" aria-label="{escape(details, quote=True)}" '
+            f'data-subject="{escape(a, quote=True)}" data-object="{escape(b, quote=True)}">',
+            f'<title>{escape(details)}</title><path d="{path}" fill="none" stroke="#475569" '
+            f'stroke-width="1.7" stroke-linejoin="round" marker-end="url(#{uid}-arrow)"/>',
+            f'<text x="{lx:g}" y="{ly:g}" text-anchor="middle" fill="#334155" '
+            f'textLength="{length}" lengthAdjust="spacingAndGlyphs" '
+            'style="paint-order:stroke;stroke:#f8fafc;stroke-width:4;stroke-linejoin:round">'
+            f"{escape(predicate)}</text></g>",
+        ]
     out = [
         '<figure class="mechanism-diagram" style="margin:1rem 0">',
         "<figcaption>Directed graph · arrows run from subject to object. "
-        "Focus or hover over a node or arrow for details; the evidence table follows.</figcaption>",
-        f'<input type="checkbox" id="{uid}-scale"/>'
-        f'<label for="{uid}-scale"> Show at full size (scroll to explore)</label>',
-        f"<style>#{uid}-scale:checked ~ div svg {{width:{width}px;height:{height}px}}</style>",
+        "Scroll to explore. Focus or hover over a node or arrow for details. "
+        "The evidence table follows.</figcaption>",
+        f'<input type="checkbox" id="{uid}-scale"/><label for="{uid}-scale"> Fit to width</label>',
+        f"<style>#{uid}-scale:checked ~ div svg {{width:100%;height:auto}}</style>",
         '<div tabindex="0" role="region" aria-label="Scrollable mechanism graph" '
         'style="overflow:auto;max-height:75vh;border:1px solid #94a3b8;'
         'border-radius:8px;background:#f8fafc">',
@@ -109,58 +191,16 @@ def graph_svg(graph: dict, instance: str = "graph") -> Markup:
         f'<desc id="{uid}-desc">{len(nodes)} nodes and {len(edges)} directed relationships. '
         "Labels and evidence are also available in the adjacent table.</desc>",
         f'<defs><marker id="{uid}-arrow" markerWidth="10" markerHeight="8" '
-        'refX="9" refY="4" orient="auto" markerUnits="userSpaceOnUse">'
+        'refX="11" refY="4" orient="auto" markerUnits="userSpaceOnUse">'
         '<path d="M0,0 L10,4 L0,8 Z" fill="#475569"/></marker></defs>',
-        "<style>.mechanism-svg{width:100%;height:auto}.mechanism-svg .graph-node:focus rect,"
+        "<style>.mechanism-svg{height:auto}.mechanism-svg .graph-node:focus rect,"
         ".mechanism-svg .graph-node:hover rect"
         "{stroke:#0369a1;stroke-width:3}.mechanism-svg .graph-edge:focus path,"
         ".mechanism-svg .graph-edge:hover path{stroke:#0369a1;stroke-width:3}</style>",
+        *edge_markup,
     ]
-    parallel: dict[tuple[str, str], int] = defaultdict(int)
-    for index, edge in enumerate(edges):
-        a, b = str(edge["subject"]), str(edge["object"])
-        x1, y1 = positions[a]
-        x2, y2 = positions[b]
-        pair = (a, b)
-        offset = parallel[pair] * 22
-        parallel[pair] += 1
-        if x2 > x1:
-            sx, sy, tx, ty = x1 + box_w, y1 + box_h / 2, x2, y2 + box_h / 2
-            bend = (sx + tx) / 2
-            path = f"M{sx},{sy} C{bend},{sy - offset} {bend},{ty - offset} {tx},{ty}"
-            lx, ly = bend, (sy + ty) / 2 - 10 - offset * 0.75
-        elif x1 == x2 and a != b:
-            sx, sy, tx, ty = x1 + box_w, y1 + box_h / 2, x2 + box_w, y2 + box_h / 2
-            lane = sx + 65 + offset
-            path = f"M{sx},{sy} C{lane},{sy} {lane},{ty} {tx},{ty}"
-            lx, ly = lane, (sy + ty) / 2
-        elif a == b:
-            sx, sy = x1 + box_w - 30, y1
-            path = f"M{sx},{sy} C{sx + 100},{sy - 60 - offset} {sx - 80},{sy - 60 - offset} {sx - 50},{sy}"
-            lx, ly = sx + 10, sy - 30 - offset
-        else:
-            sx, sy, tx, ty = x1 + box_w / 2, y1 + box_h, x2 + box_w / 2, y2 + box_h
-            lane = max(sy, ty) + 40 + index * 10 + offset
-            path = f"M{sx},{sy} C{sx},{lane} {tx},{lane} {tx},{ty}"
-            lx, ly = (sx + tx) / 2, lane - 5
-        predicate = str(edge.get("predicate") or "related to")
-        evidence = "; ".join(
-            str(e.get("reference", "")) for e in edge.get("evidence", []) if isinstance(e, dict)
-        )
-        details = f"{nodes[a].get('label', a)} — {predicate} → {nodes[b].get('label', b)}"
-        if evidence:
-            details += "; Evidence: " + evidence
-        out += [
-            f'<g class="graph-edge" tabindex="0" role="group" aria-label="{escape(details, quote=True)}" '
-            f'data-subject="{escape(a, quote=True)}" data-object="{escape(b, quote=True)}">',
-            f'<title>{escape(details)}</title><path d="{path}" fill="none" stroke="#475569" '
-            f'stroke-width="1.7" marker-end="url(#{uid}-arrow)"/>',
-            f'<text x="{lx}" y="{ly}" text-anchor="middle" fill="#334155" '
-            'style="paint-order:stroke;stroke:#f8fafc;stroke-width:4;stroke-linejoin:round">'
-            f"{escape(predicate)}</text></g>",
-        ]
     for key, node in nodes.items():
-        x, y = positions[key]
+        x, y, box_h = boxes[key]
         node_type = str(node.get("node_type") or "NODE")
         label = str(node.get("label") or key)
         detail = f"{label} ({node_type}); {key}"
@@ -170,12 +210,18 @@ def graph_svg(graph: dict, instance: str = "graph") -> Markup:
         out += [
             f'<g class="graph-node" tabindex="0" role="group" aria-label="{escape(detail, quote=True)}" '
             f'data-node-id="{escape(key, quote=True)}"><title>{escape(detail)}</title>',
-            f'<rect x="{x}" y="{y}" width="{box_w}" height="{box_h}" rx="8" '
+            f'<rect x="{x}" y="{y}" width="{_BOX_WIDTH}" height="{box_h}" rx="8" '
             f'fill="#e0f2fe" stroke="#0369a1"{dash}/>',
-            f'<text x="{x + 12}" y="{y + 19}" fill="#075985" font-size="10">{escape(node_type)}</text>',
+            f'<text x="{x + _PADDING}" y="{y + 19}" fill="#075985" font-size="10" '
+            f'textLength="{min(inner_width, 6 * len(node_type))}" lengthAdjust="spacingAndGlyphs">'
+            f"{escape(node_type)}</text>",
         ]
         for i, line in enumerate(lines[key]):
-            out.append(f'<text x="{x + 12}" y="{y + 39 + i * 17}" fill="#172033">{escape(line)}</text>')
+            out.append(
+                f'<text x="{x + _PADDING}" y="{y + 39 + i * 17}" fill="#172033" '
+                f'textLength="{min(inner_width, _CHAR_WIDTH * len(line))}" lengthAdjust="spacingAndGlyphs">'
+                f"{escape(line)}</text>"
+            )
         out.append("</g>")
     out.append("</svg></div></figure>")
     return Markup("\n".join(out))
