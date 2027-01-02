@@ -1,5 +1,6 @@
 // Verify the Natural product tree and its native record links (2026-12-15).
 // Input: served Pages directory URL. Output: checked category, record and navigation status.
+const checkTreeSkip = require("./tree_skip_check.cjs");
 const assert = require("node:assert/strict");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 
@@ -15,6 +16,7 @@ async function main() {
   page.on("requestfailed", request => { if (request.failure()?.errorText !== "net::ERR_ABORTED") errors.push(request.url()); });
   page.on("response", response => { if (response.status() >= 400) errors.push(response.url()); });
   try {
+    await checkTreeSkip(browser, new URL("product-tree.html#group=Amino+acids+and+peptides&category=Oligopeptides&page=2", base));
     await page.goto(new URL("index.html", base).href);
     await page.getByRole("link", {name: "Explore the natural product tree"}).click();
     const treeURL = new URL("product-tree.html", base);
