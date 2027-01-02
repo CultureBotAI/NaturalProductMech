@@ -1,16 +1,19 @@
 {% extends "base.html" %}
+{% set method = seq_map.method | default('', true) | trim | lower %}
+{% set projection = method | projection_name %}
 {% block title %}Protein sequence map (pLM) — NaturalProductMech{% endblock %}
-{% block description %}2D PaCMAP projection of ESM-2 (esm2_t33_650M_UR50D) protein language model embeddings for curated biosynthetic enzymes, causal graph proteins, and molecular targets across NaturalProductMech.{% endblock %}
+{% block description %}2D {% if projection %}{{ projection }} {% endif %}projection of ESM-2 (esm2_t33_650M_UR50D) protein language model embeddings for curated biosynthetic enzymes, causal graph proteins, and molecular targets across NaturalProductMech.{% endblock %}
 {% block wrapclass %} map-page-wrap{% endblock %}
 {% block content %}
+{% include "map_record_links.html" %}
 <section id="sequence-map" data-source="data/sequence_map.json" aria-label="Protein sequence map">
   <h1>Protein sequence map (pLM)</h1>
   <p class="lede">
     <strong>{{ seq_map.n_proteins }} unique proteins</strong> across
-    <strong>{{ seq_map.n_records }} natural product records</strong> ({{ seq_map.n_mentions }} protein&ndash;record mentions),
+    <strong>{{ seq_map.n_records }} natural product records</strong>{% if seq_map.n_proteins == seq_map.proteins|length %} ({{ seq_map.n_mentions }} protein&ndash;record mentions){% endif %},
     embedded with <code>{{ seq_map.model }}</code> (revision <code>{{ seq_map.revision }}</code>,
-    {{ seq_map.dim }}-d mean-pooled residue representations) and projected to 2D with
-    <strong>PaCMAP</strong> (<code>n_neighbors={{ seq_map.neighbors }}</code>, mean-centred cosine prep).
+    {{ seq_map.dim }}-d mean-pooled residue representations) and projected to 2D{% if projection %} with
+    <strong>{{ projection }}</strong>{% endif %}{% if method == "pacmap" %} (<code>n_neighbors={{ seq_map.neighbors }}</code>, mean-centred cosine prep){% endif %}.
   </p>
 
   <div class="note">
@@ -72,6 +75,11 @@
     </aside>
 
     <div class="results-main">
+      <noscript>
+        <p class="meta"><strong>The sequence map and its data table need JavaScript.</strong>
+        Every natural product it links is also reachable without it, from
+        <a href="{{ root }}browse.html">Browse</a>, and each record page lists its proteins.</p>
+      </noscript>
       <div id="seq-status" class="map-status" role="status" aria-live="polite">
         Loading protein sequence map…
       </div>
@@ -79,7 +87,7 @@
       <div class="chemical-map-layout">
         <div class="map-stage">
           <canvas id="seq-canvas" width="960" height="620"
-                  aria-label="Interactive PaCMAP scatter plot of ESM-2 protein sequence embeddings">
+                  aria-label="Interactive {% if projection %}{{ projection }} {% endif %}scatter plot of ESM-2 protein sequence embeddings">
             The interactive plot requires Canvas support.
           </canvas>
           <div id="seq-tooltip" class="map-tooltip" hidden></div>
@@ -99,8 +107,20 @@
           </div>
         </aside>
       </div>
+      <details class="map-table" id="seq-table">
+        <summary>View data as table</summary>
+        <p class="meta" id="seq-table-count"></p>
+        <div class="scroll" role="region" tabindex="0" aria-label="Proteins on the sequence map">
+          <table>
+            <caption class="sub">Proteins on the sequence map, as searched and filtered</caption>
+            <thead><tr><th scope="col">Protein</th><th scope="col">Identifier</th><th scope="col">Organism</th><th scope="col">Role</th><th scope="col">Natural product records</th></tr></thead>
+            <tbody id="seq-table-body"></tbody>
+          </table>
+        </div>
+      </details>
     </div>
   </div>
+  {% include "map_omissions.html" %}
 </section>
 
 <script>
@@ -134,6 +154,8 @@
   const state = {
     data: null,
     proteins: [],
+    points: [],
+    filtered: [],
     visible: [],
     hiddenCategories: new Set(),
     colorMap: new Map(),
@@ -147,8 +169,8 @@
 
   function categoryOf(p) {
     const mode = colorSelect.value;
-    if (mode === "role") return p.primary_role_label || p.primary_role || "Unspecified";
-    if (mode === "channel") return (p.channels && p.channels[0]) || "Unspecified";
+    if (mode === "role") return p.primary_role_label;
+    if (mode === "channel") return p.channels[0] || "Unspecified";
     if (mode === "length_bin") return p.length_bin || "Unspecified";
     return p.primary_group || "Unspecified";
   }
@@ -165,7 +187,7 @@
   function rebuildLegend() {
     legendEl.replaceChildren();
     const counts = new Map();
-    state.proteins.forEach((p) => {
+    state.points.forEach((p) => {
       const c = categoryOf(p);
       counts.set(c, (counts.get(c) || 0) + 1);
     });
@@ -214,8 +236,8 @@
     ctx.fillRect(0, 0, state.width, state.height);
     state.visible.forEach((p) => {
       const pt = projected(p);
-      const isSel = state.selected && state.selected.id === p.id;
-      const isHov = state.hovered && state.hovered.id === p.id;
+      const isSel = state.selected === p;
+      const isHov = state.hovered === p;
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, isSel ? 6.5 : isHov ? 5.2 : 3.4, 0, Math.PI * 2);
       ctx.fillStyle = state.colorMap.get(categoryOf(p)) || "#64748b";
@@ -248,10 +270,10 @@
   }
 
   function externalUrl(id) {
-    if (id.startsWith("UniProtKB:")) {
+    if (/^UniProtKB:[A-Za-z0-9_-]+$/.test(id)) {
       return "https://www.uniprot.org/uniprotkb/" + id.slice("UniProtKB:".length) + "/entry";
     }
-    if (id.startsWith("RefSeq:")) {
+    if (/^RefSeq:[A-Za-z0-9_.-]+$/.test(id)) {
       return "https://www.ncbi.nlm.nih.gov/protein/" + id.slice("RefSeq:".length);
     }
     return null;
@@ -261,7 +283,7 @@
     state.selected = p;
     selectionEl.replaceChildren();
     const h2 = document.createElement("h2");
-    h2.textContent = p.label || p.id;
+    h2.textContent = p.label;
     const meta = document.createElement("p");
     meta.className = "meta";
     const ext = externalUrl(p.id);
@@ -271,7 +293,7 @@
       a.textContent = p.id;
       meta.append(a);
     } else {
-      meta.textContent = p.id;
+      meta.textContent = p.id || "Accession unavailable";
     }
     if (p.organism) {
       meta.append(document.createTextNode(` · ${p.organism}`));
@@ -281,7 +303,7 @@
     }
     const badges = document.createElement("p");
     badges.className = "map-badges";
-    [p.primary_group, p.primary_role_label, ...(p.channels || [])].filter(Boolean).forEach((b) => {
+    [p.primary_group, p.primary_role_label, ...p.channels].filter(Boolean).forEach((b) => {
       const span = document.createElement("span");
       span.className = "pill plain";
       span.textContent = b.replaceAll("_", " ");
@@ -293,12 +315,9 @@
     recList.className = "map-neighbors";
     p.records.forEach((r) => {
       const li = document.createElement("li");
-      const a = document.createElement("a");
-      a.href = r.page;
-      a.textContent = r.label;
       const span = document.createElement("span");
       span.textContent = `${r.role_label || r.role} · ${r.group}`;
-      li.append(a, span);
+      li.append(mapRecordLink(r.id, r.label), span);
       recList.append(li);
     });
     selectionEl.append(h2, meta, badges, recHeading, recList);
@@ -328,75 +347,110 @@
       else url.searchParams.delete("length");
       window.history.replaceState(null, "", url);
     }
-    state.visible = state.proteins.filter((p) => {
+    state.filtered = state.proteins.filter((p) => {
       if (state.hiddenCategories.has(categoryOf(p))) return false;
-      if (g && !(p.groups || []).includes(g)) return false;
-      if (r && !(p.roles || []).includes(r)) return false;
-      if (c && !(p.channels || []).includes(c)) return false;
+      if (g && !p.groups.includes(g)) return false;
+      if (r && !p.roles.includes(r)) return false;
+      if (c && !p.channels.includes(c)) return false;
       if (l && p.length_bin !== l) return false;
       if (q && !p._search.includes(q)) return false;
       return true;
     });
-    statusEl.textContent = `Showing ${state.visible.length} of ${state.proteins.length} proteins.`;
+    state.visible = state.filtered.filter(hasPosition);
+    statusEl.textContent = `Showing ${state.visible.length} of ${state.points.length} plotted proteins.`;
     rebuildLegend();
     resultsEl.replaceChildren();
-    countEl.textContent = `${state.visible.length} matching proteins (${Math.min(25, state.visible.length)} listed).`;
+    const noun = state.visible.length === 1 ? "protein" : "proteins";
+    countEl.textContent = `${state.visible.length} matching plotted ${noun} (${Math.min(25, state.visible.length)} listed).`;
     state.visible.slice(0, 25).forEach((p) => {
       const li = document.createElement("li");
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.textContent = p.label || p.id;
+      btn.textContent = p.label;
       btn.addEventListener("click", () => selectProtein(p));
       const span = document.createElement("span");
       span.textContent = `${p.id} · ${p.organism || p.primary_group}`;
       li.append(btn, span);
       resultsEl.append(li);
     });
+    renderTable();
     draw();
   }
+
+  // Include proteins without coordinates in the table under the current
+  // search and filters, with links to its natural product records. Built
+  // from the same JSON, and only while it is open.
+  const tableEl = document.getElementById("seq-table");
+  function renderTable() {
+    if (!tableEl || !tableEl.open) return;
+    const rows = document.createDocumentFragment();
+    state.filtered.forEach((p) => {
+      const tr = document.createElement("tr");
+      const name = document.createElement("th");
+      name.scope = "row";
+      name.textContent = p.label + (hasPosition(p) ? "" : " (no coordinates)");
+      const id = document.createElement("td");
+      id.className = "mono";
+      const ext = externalUrl(p.id);
+      if (ext) {
+        const a = document.createElement("a");
+        a.href = ext;
+        a.textContent = p.id;
+        id.append(a);
+      } else {
+        id.textContent = p.id || "Accession unavailable";
+      }
+      const organism = document.createElement("td");
+      organism.textContent = p.organism || "";
+      const role = document.createElement("td");
+      role.textContent = p.primary_role_label;
+      const records = document.createElement("td");
+      p.records.forEach((r, index) => {
+        if (index) records.append(document.createTextNode(", "));
+        records.append(mapRecordLink(r.id, r.label));
+      });
+      tr.append(name, id, organism, role, records);
+      rows.append(tr);
+    });
+    document.getElementById("seq-table-body").replaceChildren(rows);
+    document.getElementById("seq-table-count").textContent =
+      `${state.visible.length} of ${state.points.length} plotted proteins, as searched and filtered above.`;
+  }
+  if (tableEl) tableEl.addEventListener("toggle", renderTable);
 
   async function init() {
     try {
       const resp = await fetch(root.dataset.source);
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const data = await resp.json();
-      if (!Array.isArray(data.proteins)) throw new Error("Missing protein list");
       state.data = data;
-      state.proteins = data.proteins.map((p) => ({
-        ...p,
-        _search: [
-          p.id, p.label, p.organism, p.taxon_id, p.primary_group, p.primary_role_label,
-          ...(p.groups || []), ...(p.channels || []),
-          ...(p.records || []).map((r) => `${r.id} ${r.label}`)
-        ].filter(Boolean).join(" ").toLowerCase()
-      }));
-      if (state.proteins.length) {
-        state.bounds = {
-          minX: Math.min(...state.proteins.map((p) => p.x)),
-          maxX: Math.max(...state.proteins.map((p) => p.x)),
-          minY: Math.min(...state.proteins.map((p) => p.y)),
-          maxY: Math.max(...state.proteins.map((p) => p.y))
-        };
-      }
-      (data.groups || []).forEach((g) => {
+      state.proteins = data.proteins;
+      state.proteins.forEach(p => {
+        p._search = [p.id, p.label, p.organism, p.taxon_id, p.primary_group, p.primary_role_label,
+          ...p.groups, ...p.channels, ...p.records.map(r => `${r.id} ${r.label}`)]
+          .filter(Boolean).join(" ").toLowerCase();
+      });
+      state.points = state.proteins.filter(hasPosition);
+      state.bounds = mapBounds(state.points);
+      data.groups.forEach((g) => {
         const opt = document.createElement("option");
         opt.value = g;
         opt.textContent = g.replaceAll("_", " ");
         groupSelect.append(opt);
       });
-      (data.roles || []).forEach((role) => {
+      data.roles.forEach((role) => {
         const opt = document.createElement("option");
         opt.value = role.id;
         opt.textContent = role.label;
         roleSelect.append(opt);
       });
-      (data.channels || []).forEach((ch) => {
+      data.channels.forEach((ch) => {
         const opt = document.createElement("option");
         opt.value = ch;
         opt.textContent = ch;
         channelSelect.append(opt);
       });
-      (data.length_bins || []).forEach((lb) => {
+      data.length_bins.forEach((lb) => {
         const opt = document.createElement("option");
         opt.value = lb;
         opt.textContent = lb;
@@ -451,7 +505,7 @@
     if (!p) {
       tooltipEl.hidden = true;
     } else {
-      tooltipEl.textContent = `${p.label || p.id} (${p.id}) · ${p.organism || p.primary_group}`;
+      tooltipEl.textContent = `${p.label} (${p.id}) · ${p.organism || p.primary_group}`;
       const stage = canvas.parentElement.getBoundingClientRect();
       tooltipEl.style.left = `${e.clientX - stage.left + 12}px`;
       tooltipEl.style.top = `${e.clientY - stage.top + 12}px`;

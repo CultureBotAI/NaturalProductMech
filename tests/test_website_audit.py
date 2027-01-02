@@ -5,17 +5,16 @@ from copy import deepcopy
 
 import pytest
 import yaml
-from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from tests.test_render_pages import REPO_ROOT
 from tests.test_render_pages import render_pages as site
 
+# Reuse compiled templates across records, as the site builder does.
+_ENV = site.template_environment()
+
 
 def render(name, **context):
-    env = Environment(loader=FileSystemLoader(site.TEMPLATES_DIR),
-                      autoescape=select_autoescape(["html"]))
-    env.globals.update(site.template_context())
-    return env.get_template(name).render(**context)
+    return _ENV.get_template(name).render(**context)
 
 
 def record(doc):
@@ -72,7 +71,7 @@ def test_related_links_require_pinned_identity_and_preserve_relationship(
 ):
     row = {'identifier': 'CHEBI:1', 'standard_inchi_key': 'KEY', 'corpus_commit': 'abc123',
            'antimicrobial_class': antimicrobial_class, 'slug': 'compound'}
-    monkeypatch.setattr(site, 'antibiotic_routes', lambda: {'CHEBI:1': [row]})
+    monkeypatch.setattr(site.standalone_pins(), 'antibiotics', {'CHEBI:1': [row]})
     link = {'corpus': 'AntibioticMech', 'identifier': 'CHEBI:1', 'source_version': 'abc',
             'relation': 'SAME_STRUCTURE', 'basis': 'SAME_INCHIKEY'}
     result = site.related_link(link, {'standard_inchi_key': 'KEY'})
@@ -187,13 +186,14 @@ def test_bioactivity_keeps_grounded_target_and_original_notes():
 
 
 @pytest.mark.parametrize(("producer", "route"), [
-    ({"taxon_id": "NCBITaxon:562", "taxon_label": "Escherichia coli"}, "taxon.html?id=NCBITaxon:562"),
-    ({"taxon_label": "A & B"}, "browse.html?q=A%20%26%20B"),
+    ({"taxon_id": "NCBITaxon:562", "taxon_label": "Escherichia coli"}, "taxon.html?id=NCBITaxon%3A562"),
+    ({"taxon_label": "A & B"}, None),
 ])
-def test_taxon_handoff_uses_published_record_or_label_search(producer, route):
+def test_taxon_handoff_uses_only_a_published_record(producer, route):
     view = record({"identifier": "CHEBI:1", "producer_organisms": [producer]})
     html = render("record.html", r=view)
-    assert f'href="https://culturebotai.github.io/TaxonMech/pages/{route}"' in html
-    assert "TaxonMech/browse.html" not in html
-    if "taxon_id" not in producer:
-        assert "TaxonMech: A &amp; B &nearr;" in html
+    if route:
+        assert f'href="https://culturebotai.github.io/TaxonMech/pages/{route}"' in html
+    else:
+        assert "TaxonMech/" not in html
+        assert "A &amp; B" in html
