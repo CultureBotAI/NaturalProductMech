@@ -137,11 +137,9 @@ and projects the results into two dimensions with PaCMAP.
     return hay.indexOf(q) !== -1;
   }
   function px(p) { return [pad + p[0] * (W - 2 * pad), pad + (1 - p[1]) * (H - 2 * pad)]; }
-  function draw() {
-    var css = getComputedStyle(document.documentElement);
-    var colors = data.classes.map(function (_, i) {
-      return css.getPropertyValue("--cls" + i).trim() || "#888";
-    });
+  var table = document.getElementById("corpus-map-table");
+  var selectedId = null;
+  function remember() {
     if (window.history && window.history.replaceState) {
       var u = new URL(window.location.href);
       if (searchEl && searchEl.value.trim()) u.searchParams.set("q", searchEl.value.trim());
@@ -150,8 +148,14 @@ and projects the results into two dimensions with PaCMAP.
       on.forEach(function (val, idx) { if (!val) offList.push(idx); });
       if (offList.length) u.searchParams.set("off", offList.join(","));
       else u.searchParams.delete("off");
-      window.history.replaceState(null, "", u);
+      window.history.replaceState({tableOpen: table.open, selectedId: selectedId}, "", u);
     }
+  }
+  function draw() {
+    var css = getComputedStyle(document.documentElement);
+    var colors = data.classes.map(function (_, i) {
+      return css.getPropertyValue("--cls" + i).trim() || "#888";
+    });
     cx.clearRect(0, 0, W, H);
     points.forEach(function (p) {
       if (!matches(p)) return;
@@ -161,13 +165,14 @@ and projects the results into two dimensions with PaCMAP.
       cx.beginPath(); cx.arc(q[0], q[1], 2.6, 0, 6.2832); cx.fill();
     });
     cx.globalAlpha = 1;
-    renderTable();
   }
   // Include rows without coordinates in the filtered table, each row linking
   // its record. Built from the same embedded JSON, and only while it is open.
-  var table = document.getElementById("corpus-map-table");
   function renderTable() {
-    if (!table || !table.open) return;
+    if (!table.open) selectedId = null;
+    remember();
+    if (!table.open) return;
+    var selectedLink;
     var shown = data.points.filter(matches);
     var rows = document.createDocumentFragment();
     shown.forEach(function (p) {
@@ -176,7 +181,11 @@ and projects the results into two dimensions with PaCMAP.
       name.scope = "row";
       var href = data.hrefs[p[3]];
       var link = document.createElement(href ? "a" : "span");
-      if (href) link.href = href;
+      if (href) {
+        link.href = href;
+        link.dataset.recordId = p[3];
+        if (p[3] === selectedId) selectedLink = link;
+      }
       link.textContent = p[4];
       name.appendChild(link);
       var id = document.createElement("td");
@@ -191,8 +200,29 @@ and projects the results into two dimensions with PaCMAP.
     document.getElementById("corpus-map-table-body").replaceChildren(rows);
     document.getElementById("corpus-map-table-count").textContent =
       shown.filter(hasPosition).length + " of " + points.length + " plotted compounds, as searched and filtered above.";
+    if (selectedLink) selectedLink.focus();
   }
-  if (table) table.addEventListener("toggle", renderTable);
+  table.addEventListener("click", function (event) {
+    var link = event.target.closest("a[data-record-id]");
+    if (!link) return;
+    selectedId = link.dataset.recordId;
+    remember();
+  });
+  table.addEventListener("toggle", renderTable);
+  window.addEventListener("pageshow", function (event) {
+    var saved = window.history.state;
+    if (!saved || !saved.tableOpen) return;
+    var returning = event.persisted || performance.getEntriesByType("navigation")[0]?.type === "back_forward";
+    selectedId = returning ? saved.selectedId : null;
+    // A cached page already has an open table. A rebuilt page renders on toggle.
+    if (table.open) renderTable();
+    else table.open = true;
+  });
+  function filtersChanged() {
+    selectedId = null;
+    draw();
+    renderTable();
+  }
   function nearest(mx, my) {
     var best = null, bd = 144;
     points.forEach(function (p) {
@@ -212,7 +242,11 @@ and projects the results into two dimensions with PaCMAP.
   cv.addEventListener("click", function (e) {
     var r = cv.getBoundingClientRect();
     var p = nearest((e.clientX - r.left) * (W / r.width), (e.clientY - r.top) * (H / r.height));
-    if (p && data.hrefs[p[3]]) window.location = data.hrefs[p[3]];
+    if (p && data.hrefs[p[3]]) {
+      selectedId = p[3];
+      remember();
+      window.location = data.hrefs[p[3]];
+    }
   });
   document.querySelectorAll("#map-controls .legend").forEach(function (b) {
     b.addEventListener("click", function () {
@@ -220,10 +254,10 @@ and projects the results into two dimensions with PaCMAP.
       on[i] = !on[i];
       b.setAttribute("aria-pressed", String(on[i]));
       b.classList.toggle("off", !on[i]);
-      draw();
+      filtersChanged();
     });
   });
-  if (searchEl) searchEl.addEventListener("input", draw);
+  if (searchEl) searchEl.addEventListener("input", filtersChanged);
   window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
   draw();
 })();
