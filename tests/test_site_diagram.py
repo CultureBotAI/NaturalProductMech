@@ -22,6 +22,16 @@ def test_reviewed_diagram_is_limited_to_the_selected_record_and_graph_content(mo
     assert reviewed_diagram("test", {**graph, "nodes": []}) is None
 
 
+def test_radicicol_draws_reviewed_branches_and_keeps_single_steps_as_tables():
+    path = render_pages.CORPUS_DIR / "polyketides/radicicol.yaml"
+    graphs = render_pages.build_record(path, render_pages.read_natural_product(path))["graphs"]
+    assert {g["graph_id"] for g in graphs if g["diagram"]} == {
+        "radicicol-hsp90-inhibition",
+        "radicicol-rdc2-database-chlorination",
+        "radicicol-rdc1-rdc5-proposed-pks-roles",
+    }
+
+
 def test_published_diagrams_match_their_graphs_and_keep_the_evidence_tables(record_paths, records):
     seen = set()
     for path, doc in zip(record_paths, records, strict=True):
@@ -60,6 +70,9 @@ def assert_accessible_diagram(diagram, graph):
         source, target = edge["subject"], edge["object"]
         assert (arrow.get("data-subject"), arrow.get("data-object")) == (source, target)
         assert arrow.find("s:path", NS).get("marker-end")
+        # A phone can pan the diagram, but one whole predicate must fit at native size.
+        available = 390 - 2 * 20 - 2  # page padding and frame borders
+        assert float(arrow.find("s:text", NS).get("textLength")) + 4 <= available
         text = f"{labels[source]} — {edge['predicate']} → {labels[target]}"
         assert arrow.get("aria-label").startswith(text)
 
