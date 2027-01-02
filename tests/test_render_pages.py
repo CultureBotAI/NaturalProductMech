@@ -288,3 +288,26 @@ def test_pathway_step_without_step_number_renders_as_entry():
     assert "<td>1</td>" in rendered
     assert "Entry 1: Exact chemistry is unresolved." in rendered
     assert "Step : Exact chemistry is unresolved." not in rendered
+
+
+def test_curated_pathway_shows_database_evidence_and_its_limits():
+    source = "https://www.uniprot.org/uniprotkb/B3FWT7/entry"
+    record = render_pages.build_record(
+        REPO_ROOT / "data" / "natural_products" / "polyketides" / "radicicol.yaml",
+        {
+            "identifier": "naturalproductmech:test",
+            "np_pathway": "POLYKETIDES",
+            "biosynthetic_pathway": [{
+                "enzyme_label": "Proposed enzyme role",
+                "notes": "Database annotation. Primary experiments were not inspected.",
+                "evidence": [{"reference": source, "evidence_type": "DATABASE_ASSERTION"}],
+            }],
+        },
+    )
+    html = render_pages.template_environment().get_template("record.html").render(r=record)
+    section = html.split("<h2>Biosynthesis ", 1)[1].split("<h2>", 1)[0]
+    intro = "Curators wrote these steps. Each step lists its supporting evidence and any limitations."
+    assert intro in section
+    assert "Proposed enzyme role" in section
+    assert f'href="{source}"' in section
+    assert "Database annotation. Primary experiments were not inspected." in section
