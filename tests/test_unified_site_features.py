@@ -668,6 +668,32 @@ def test_text_map_names_every_record_it_leaves_out(loaded):
         assert "omitted" not in coverage
 
 
+def test_text_map_uses_current_display_fields_and_saved_position(tmp_path, monkeypatch):
+    import json
+
+    artifact = {
+        "classes": ["ALKALOIDS"], "n": 1, "model": "model", "method": "pacmap",
+        "corpus_fingerprint": "digest", "generated_from": "source",
+        "generated_at_utc": "2026-11-23T04:15:00+00:00",
+        "points": [[0.25, 0.75, 0, "test:1", "Former name"]],
+    }
+    (tmp_path / "corpus_map.json").write_text(json.dumps(artifact))
+    doc = {"identifier": "test:1", "label": "Renamed", "np_pathway": "POLYKETIDES"}
+    records = [(site.CORPUS_DIR / "polyketides/current.yaml", doc)]
+    inputs = site.site_inputs.load(tmp_path, tmp_path / "chemical.json", site.PIN_ROOT, lambda: records)
+    monkeypatch.setattr(site, "load_site_inputs", lambda: inputs)
+    out = tmp_path / "pages"
+    site.build(out)
+    rendered = (out / "map.html").read_text()
+    data = json.loads(rendered.split('id="map-data" type="application/json">')[1].split("</script>")[0])
+    (point,) = data["points"]
+    assert point[:2] == [0.25, 0.75] and point[3:] == ["test:1", "Renamed"]
+    assert data["classes"][point[2]] == "POLYKETIDES"
+    assert data["hrefs"] == {"test:1": "polyketides/current.html"}
+    assert "2026-11-23" in rendered and "Former name" not in rendered
+    assert "changed" not in between(rendered, 'id="map-coverage"', "</p>")
+
+
 def test_text_map_reports_missing_records_and_obsolete_identifiers():
     rendered = site.template_environment().get_template("map.html").render(
         root="", map={"n": 1, "classes": [], "model": "example", "method": "pacmap", "hrefs": {}},

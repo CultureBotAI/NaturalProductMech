@@ -42,8 +42,11 @@ pathways. Both the build and the check use
 `src/naturalproductmech/text_map_inputs.py` to assemble those descriptions.
 
 Run `just check-text-map` to count changed descriptions, additions and
-removals. It also checks point coverage and the map checksum. This runs
-in `just qc` without the embedding runtime or model weights.
+removals. In `just qc`, ordinary edits are informational and the check
+rejects damaged maps or a different encoder without loading model weights.
+Refresh when fewer than 95% of current records have a point or when you
+want the coordinates to reflect revised descriptions.
+The page uses live labels and filing pathways at the saved positions.
 
 To refresh the text map, use `just text-map` with Python 3.13 and the
 locked `conf/embedding-runtime` environment. The first run needs the

@@ -58,7 +58,7 @@ COMMANDS = [
     (
         "text map",
         [sys.executable, "-m", "scripts.text_map", "check"],
-        "Each plotted record must still have the description used for its coordinates.",
+        "Report text changes and require an intact map covering at least 95% of current records.",
     ),
     (
         "generated site",

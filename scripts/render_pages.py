@@ -741,15 +741,25 @@ def build_record(path: Path, doc: dict[str, Any], pins: site_inputs.Pins | None 
     return view
 
 
-def join_text_map(artifact: dict[str, Any], hrefs: dict[str, str]) -> dict[str, Any]:
-    """Only show extant owners; never retag an old identity's text embedding."""
+def join_text_map(artifact: dict[str, Any], hrefs: dict[str, str], records=()) -> dict[str, Any]:
+    """Keep saved positions by identifier and display the current labels and pathways."""
+    current = {doc["identifier"]: doc for _, doc in records}
+    classes = list(artifact.get("classes", []))
     points = []
     for x, y, category, identifier, label in artifact["points"]:
         if identifier and identifier not in hrefs:
             continue
+        if identifier in current:
+            doc = current[identifier]
+            label = doc.get("label")
+            pathway = doc.get("np_pathway") or "UNCLASSIFIED"
+            if pathway not in classes:
+                classes.append(pathway)
+            category = classes.index(pathway)
         points.append([x, y, category, identifier or "", label or identifier or "Unnamed compound"])
     return {
         **artifact,
+        "classes": classes,
         "points": points,
         "n": sum(x is not None and y is not None for x, y, *_ in points),
         "hrefs": {point[3]: hrefs[point[3]] for point in points if point[3] in hrefs},
@@ -1009,7 +1019,7 @@ def build(out_dir: Path) -> tuple[int, int]:
     # site renders the historical coordinates only when the artifact is present.
     artifact = inputs.text
     if artifact is not None:
-        corpus_map = join_text_map(artifact, href_by_identifier)
+        corpus_map = join_text_map(artifact, href_by_identifier, records)
         plotted = {key for x, y, _, key, _ in corpus_map["points"]
                    if x is not None and y is not None and key}
         # The map is computed apart from the pages, so it can lag the corpus.

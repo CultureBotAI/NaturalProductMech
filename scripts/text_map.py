@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -55,30 +56,56 @@ def site_artifact(points: list[dict], manifest: dict) -> dict:
     return {**artifact, "map_sha256": checksum(artifact)}
 
 
-def verify(artifact: dict, rows) -> str:
-    """Count input changes by identity, independently of the order of points."""
-    if not artifact.get("receipt"):
-        raise ValueError("No saved input hashes. Run just text-map to refresh the map.")
-    saved = artifact["receipt"]["text_sha256"]
-    live = {row["identifier"]: row for row in rows}
-    changed = sum(saved[key] != live[key]["text_sha256"] for key in saved.keys() & live.keys())
-    added = len(live.keys() - saved.keys())
-    removed = len(saved.keys() - live.keys())
-    summary = f"{len(live)} records, {changed} changed, {added} added, {removed} removed"
-    if changed or added or removed:
-        raise ValueError(f"Stale map inputs: {summary}. Run just text-map.")
+def saved_inputs(artifact: dict) -> dict[str, str]:
+    """Check the saved snapshot on its own, including points for removed records."""
     payload = dict(artifact)
-    if payload.pop("map_sha256") != checksum(payload):
+    if payload.pop("map_sha256", None) != checksum(payload):
         raise ValueError("Map checksum mismatch")
-    encoder = artifact["receipt"]["encoder"]
-    if (encoder["model"], encoder["revision"]) != (pipeline.MODEL, pipeline.MODEL_REVISION):
+    receipt = artifact["receipt"]
+    encoder = receipt["encoder"]
+    pipeline.validate_profile(encoder)
+    if (
+        artifact["model"] != pipeline.MODEL
+        or encoder["model"] != pipeline.MODEL
+        or encoder["revision"] != pipeline.MODEL_REVISION
+    ):
         raise ValueError("Map uses a different encoder")
+
+    saved = receipt["text_sha256"]
     points = artifact["points"]
-    if artifact["n"] != len(points) or len(points) != len(live) or {p[3] for p in points} != live.keys():
-        raise ValueError("Map points do not cover each current record exactly once")
-    for _, _, index, key, label in points:
-        if (artifact["classes"][index], label) != (live[key]["category"], live[key]["label"]):
-            raise ValueError(f"Stale map label or pathway for {key}")
+    if artifact["n"] != len(points) or len(points) != len(saved) or {p[3] for p in points} != saved.keys():
+        raise ValueError("Map points must cover each saved record exactly once")
+    for x, y, index, key, label in points:
+        if (
+            not all(type(value) in (int, float) and 0 <= value <= 1 for value in (x, y))
+            or not 0 <= index < len(artifact["classes"])
+            or not all(isinstance(value, str) and value.strip() for value in (key, label))
+            or not re.fullmatch(r"[0-9a-f]{64}", saved[key])
+        ):
+            raise ValueError(f"Invalid saved point or input hash for {key}")
+    return saved
+
+
+def verify(artifact: dict, rows, *, strict: bool = False) -> str:
+    """Report drift in QC. Require an exact match before installing a fresh projection."""
+    saved = saved_inputs(artifact)
+    live = {row["identifier"]: row for row in rows}
+    shared = live.keys() & saved.keys()
+    changed = sum(saved[key] != live[key]["text_sha256"] for key in shared)
+    added = len(live) - len(shared)
+    removed = len(saved) - len(shared)
+    summary = (
+        f"{len(live)} records, {changed} changed, {added} added, {removed} removed, "
+        f"{len(shared)}/{len(live)} plotted"
+    )
+    if strict:
+        if changed or added or removed:
+            raise ValueError(f"Stale map inputs: {summary}. Run just text-map.")
+        for _, _, index, key, label in artifact["points"]:
+            if (artifact["classes"][index], label) != (live[key]["category"], live[key]["label"]):
+                raise ValueError(f"Stale map label or pathway for {key}")
+    elif 100 * len(shared) < 95 * len(live):
+        raise ValueError(f"Map coverage below 95%: {summary}. Run just text-map.")
     return summary
 
 
@@ -101,7 +128,7 @@ def build(work: Path, device: str | None) -> None:
     bundle = pipeline.current_bundle(output)
     manifest = pipeline.validate_bundle(bundle, input_path=inputs, cache_path=cache)
     artifact = site_artifact(json.loads((bundle / "points.json").read_bytes()), manifest)
-    print(verify(artifact, iter_inputs()))
+    print(verify(artifact, iter_inputs(), strict=True))
     pipeline.atomic_json(ARTIFACT, artifact)
 
 
@@ -117,7 +144,12 @@ def main() -> int:
         if args.command == "build":
             build(args.work_dir, args.device)
         else:
-            print(verify(json.loads(ARTIFACT.read_bytes()), iter_inputs()))
+            # Only the site environment needs Pydantic. The isolated build already
+            # validates the projection with the locked pipeline.
+            from naturalproductmech.site_inputs import TextMap, read
+
+            _, artifact, _ = read(ARTIFACT, TextMap)
+            print(verify(artifact, iter_inputs()))
     except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
         print(f"Text map: {exc}", file=sys.stderr)
         return 1
