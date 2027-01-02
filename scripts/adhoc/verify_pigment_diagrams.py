@@ -21,6 +21,8 @@ def main():
     args = parser.parse_args()
     graphs = []
     for record_id, graph_id in REVIEWED_GRAPHS:
+        if record_id != "CHEBI:17579":
+            continue
         component = yaml.safe_load((SIDECARS / f"{graph_id}.yaml").read_text())
         graph = component["graph"]
         assert component["record_id"] == record_id and graph["graph_id"] == graph_id

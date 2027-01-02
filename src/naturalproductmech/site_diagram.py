@@ -1,6 +1,6 @@
 """Deterministic, dependency-free SVG diagrams for record mechanism graphs.
 
-Adapted from NaturalProductMech PR 164, commit 507d34f2e07a.
+Adapted from NaturalProductMech pull request #164.
 The static graph supplements the record's evidence table.
 """
 
@@ -26,6 +26,105 @@ REVIEWED_GRAPHS = {
     ),
     ("CHEBI:17579", "beta-carotene-dclcyb2-krd-complementation"): (
         "a4dda2472449e2d20f6bdd6059069ad56878b22567432fe6cb6de5ea2b426deb"
+    ),
+    ("naturalproductmech:mibig-a1391b5f90", "antimycin-a1b-cytochrome-b-inhibition"): (
+        "c5f846ff460ef6d8d2605bf6e28941fb3c8641f59cd3f0b39f304f6ecb6c5bfc"
+    ),
+    ("naturalproductmech:mibig-f6e5a95e78", "apicidin-hdac-inhibition"): (
+        "a50d4144f7fb8e7e3dc9f93fb6bb2e10053e0f5c7d19e3d8ca20df7631a90830"
+    ),
+    ("CHEBI:15956", "biotin-streptavidin-avidin-binding"): (
+        "fb5e3cd5cc5663c85e483f43b1b1f9566f271ea77cc23318f46ebc3dba5c7d86"
+    ),
+    ("CHEBI:41977", "daunorubicin-dnrk-database-methylation"): (
+        "2f0ea160b2d462bdd96f769946c12bc5c090a73daaab706055c7a93634262d5d"
+    ),
+    ("CHEBI:42223", "emodin-casein-kinase-2-inhibition"): (
+        "4661385f5df98ddf430689526f214b4fdc3ae672b770af9f6d58bbf74601279d"
+    ),
+    ("CHEBI:42223", "emodin-phog-database-anthrone-oxidation"): (
+        "19cfc9e21699739c1f4d86e0bdc67f1fbd7c1b7eab716d7f903ade47c9eaab48"
+    ),
+    ("CHEBI:42223", "emodin-phok-database-substrate-reduction"): (
+        "d1dac213a54f262ea4dbbd63d7779d4d53b4734a63fc8d755ba73c4a10ac81cc"
+    ),
+    ("naturalproductmech:mibig-01731d46ec", "feglymycin-mura-inhibition"): (
+        "de9c9e70badcb7e77532403d1129f75b2d3dc80dc4ae8142df57dd3f9fa76853"
+    ),
+    ("naturalproductmech:mibig-eae1cf3296", "huperzine-a-ache-inhibition"): (
+        "82424c2087c2d98ff70655b2e2f1bd9269d43ca7c7034c4075e527c195f8b9ae"
+    ),
+    ("CHEBI:43572", "kojic-acid-flavus-kojart-database-biosynthesis-secretion"): (
+        "0c69cdebb00f6fb391b6150cf7115a6e7e03a74ee2fe549251a4508c99260179"
+    ),
+    ("CHEBI:43572", "kojic-acid-japonicus-qdo-structural-database-bioactivity"): (
+        "1f38e10041d53f7fcddd6f8a60a868fec711ab61fa590fae130ddab1229fe8b9"
+    ),
+    ("CHEBI:43572", "kojic-acid-kojart-database-biosynthesis-secretion"): (
+        "bbd02f441b61234b10216e417186a7b4ad3eb8c59e2068e88f8d4790e7666892"
+    ),
+    ("CHEBI:43572", "kojic-acid-kpea-kap126-database-regulation"): (
+        "3be439d2094ea8fa197936756a607366d4ba5e8cbddb070e62365cb03e031a6b"
+    ),
+    ("CHEBI:43572", "kojic-acid-pir-yhhw-database-inhibition"): (
+        "c5e138c592d779a518dc1f4987055dce8658b51f4f71fca2ab9d3848be9da5b0"
+    ),
+    ("CHEBI:43572", "kojic-acid-tyrbm-deposited-structures"): (
+        "c97acbd186f4acc1e7da380eae848c271e433e15587a1d46ae68f61596f5734c"
+    ),
+    ("CHEBI:43572", "kojic-acid-tyrosinase-inhibition"): (
+        "7ac6a7e25d9a47144b1c64292989d3f23a8ab93a995f3a04bdae68490d92fa1f"
+    ),
+    ("CHEBI:43572", "kojic-acid-tyrp1-deposited-structures"): (
+        "ad713477cc456c933231963106328b71d4f15ca29bd476ba81eb3f8848b2fbed"
+    ),
+    ("CHEBI:168396", "mycophenolic-acid-impdh-inhibition"): (
+        "c56f659cc91809b3bcf0fe0df39ad8bd7627604c315190d605349903459f30b4"
+    ),
+    ("CHEBI:168396", "mycophenolic-acid-mpag-ibt23078-similarity-context"): (
+        "1585274f6aa4add6e37206a601244141dff8e1875fb468ab2c82f00a8912ca20"
+    ),
+    ("CHEBI:168396", "mycophenolic-acid-mpag-o-methylation"): (
+        "f9ee4f207482b81f24b6dd2bf163ca38c2b1d6564b50b5e10e8be29c9353d690"
+    ),
+    ("CHEBI:168396", "mycophenolic-acid-mpah-prime-structural-reference"): (
+        "5e18e51feeb0e0128a6ac06899e1f9c0eb0e8587aac7caf5a25227fd4b86a9e8"
+    ),
+    ("CHEBI:50202", "naringenin-carbonic-anhydrase-inhibition"): (
+        "3b290ae2d6b637f949c83d191661ad9776e1e2d2f1291f162de5d022a50f1872"
+    ),
+    ("CHEBI:27953", "physostigmine-cholinesterase-inhibition"): (
+        "6d28e6be0cd32f09321b0404af84a40770c00f2947ff05cb73200b6c5d2e4e65"
+    ),
+    ("naturalproductmech:mibig-7fc8631300", "radicicol-hsp90-inhibition"): (
+        "87efe9b89f27e49f8ca39ac69ded38048c46d93876bcf3964662da2921739d6a"
+    ),
+    ("naturalproductmech:mibig-7fc8631300", "radicicol-rdc1-rdc5-proposed-pks-roles"): (
+        "7b2ab527650e083f9e61d84629db874f84d998c3f4480a5b5c638762972fbe58"
+    ),
+    ("naturalproductmech:mibig-7fc8631300", "radicicol-rdc2-database-chlorination"): (
+        "fa5300ba19553f0d0f0f9bf19b3f0049d34d21fac53f30c786b09159a57d7d83"
+    ),
+    ("CHEBI:9200", "soraphen-a-sorm-inferred-o-methylation"): (
+        "3aac2977454150353298366d49d0ab67a2144a6ba1aac19eab08bf7a09b24436"
+    ),
+    ("naturalproductmech:mibig-c702c4be08", "staurosporine-akt-inhibition"): (
+        "b92f9eb2fc9c1b7bfb74417df8322d07ece42935aa508f8f9613d72813789dee"
+    ),
+    ("naturalproductmech:mibig-c702c4be08", "staurosporine-chk1-inhibition"): (
+        "858ff62ae1489563d392fbc66172fd0c971c17dd1e5b7cf8cc19ee60280cf249"
+    ),
+    ("naturalproductmech:mibig-c702c4be08", "staurosporine-pdgfrb-vegfr2-inhibition"): (
+        "419653e9fddbc6944272d51a28fac6705e0e1255dd2153de8629c05159dff5cd"
+    ),
+    ("naturalproductmech:mibig-c702c4be08", "staurosporine-pkc-inhibition"): (
+        "5cea26321a1b2b637d58b7e081e0c7c033e3ad371980d1a21a14857dcfc933ce"
+    ),
+    ("naturalproductmech:mibig-c702c4be08", "staurosporine-plk-inhibition"): (
+        "b77be7a19156c703e3d03e4c37e27a52df8e8ddc52c9fc7a7048d950a17ea723"
+    ),
+    ("naturalproductmech:mibig-10668139e4", "telomestatin-helicase-inhibition"): (
+        "652ef5a2c5c25c0325ad38f2e0d6aaac058a7b275c1b465d8d7bd525ea263135"
     ),
 }
 
