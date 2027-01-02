@@ -3,10 +3,8 @@
 import math
 import re
 import xml.etree.ElementTree as ET
-from pathlib import Path
 
 import pytest
-import yaml
 
 from naturalproductmech.site_diagram import REVIEWED_GRAPHS, graph_digest, graph_svg, reviewed_diagram
 from scripts import render_pages
@@ -24,25 +22,46 @@ def test_reviewed_diagram_is_limited_to_the_selected_record_and_graph_content(mo
     assert reviewed_diagram("test", {**graph, "nodes": []}) is None
 
 
-def test_built_pigment_page_draws_only_the_selected_native_relationships():
-    root = Path(__file__).resolve().parents[1]
-    html = (root / "pages/terpenoids/carotene.html").read_text()
-    fragments = html.split('<figure class="mechanism-diagram"')[1:]
-    assert len(fragments) == len(REVIEWED_GRAPHS)
-    rendered = {}
-    for fragment in fragments:
-        diagram = ET.fromstring("<svg " + fragment.split("<svg ", 1)[1].split("</svg>", 1)[0] + "</svg>")
-        key = diagram.find("s:title", NS).text
-        rendered[key] = diagram
-    for _, graph_id in REVIEWED_GRAPHS:
-        path = root / "data/causal_graphs/OENHQHLEOONYIE-JLTXGRSLSA-N" / f"{graph_id}.yaml"
-        graph = yaml.safe_load(path.read_text())["graph"]
-        diagram = rendered[graph.get("title") or graph_id]
-        assert_label_clearance(diagram, graph)
-        assert [
-            (edge.get("data-subject"), edge.get("data-object"), edge.find("s:text", NS).text)
-            for edge in diagram.findall('.//s:g[@class="graph-edge"]', NS)
-        ] == [(edge["subject"], edge["object"], edge["predicate"]) for edge in graph["edges"]]
+def test_published_diagrams_match_their_graphs_and_keep_the_evidence_tables(record_paths, records):
+    seen = set()
+    for path, doc in zip(record_paths, records, strict=True):
+        graphs = doc.get("causal_graphs")
+        if not graphs:
+            continue
+        page = render_pages.record_href(doc, path)
+        html = (render_pages.PAGES_DIR / page).read_text()
+        count = 0
+        for number, graph in enumerate(graphs, 1):
+            table = f'aria-label="Causal graph {number} edges"><table>'
+            assert table in html
+            key = (doc["identifier"], graph["graph_id"])
+            if key not in REVIEWED_GRAPHS:
+                continue
+            seen.add(key)
+            count += 1
+            assert graph_digest(graph) == REVIEWED_GRAPHS[key]
+            figure = str(reviewed_diagram(doc["identifier"], graph))
+            assert figure + '\n<div class="scroll" role="region" tabindex="0" ' + table in html
+            diagram = ET.fromstring(figure[figure.index("<svg ") : figure.index("</svg>") + 6])
+            assert_accessible_diagram(diagram, graph)
+        assert html.count('<figure class="mechanism-diagram"') == count
+    assert seen == REVIEWED_GRAPHS.keys()
+
+
+def assert_accessible_diagram(diagram, graph):
+    assert_label_clearance(diagram, graph)
+    assert diagram.find("s:title", NS).text == (graph.get("title") or graph["graph_id"])
+    assert "adjacent table" in diagram.find("s:desc", NS).text
+    labels = {n["node_id"]: n.get("label") or n["node_id"] for n in graph["nodes"]}
+    nodes = diagram.findall('.//s:g[@class="graph-node"]', NS)
+    assert [node.get("data-node-id") for node in nodes] == list(labels)
+    edges = diagram.findall('.//s:g[@class="graph-edge"]', NS)
+    for arrow, edge in zip(edges, graph["edges"], strict=True):
+        source, target = edge["subject"], edge["object"]
+        assert (arrow.get("data-subject"), arrow.get("data-object")) == (source, target)
+        assert arrow.find("s:path", NS).get("marker-end")
+        text = f"{labels[source]} — {edge['predicate']} → {labels[target]}"
+        assert arrow.get("aria-label").startswith(text)
 
 
 def svg(graph, instance="one"):
