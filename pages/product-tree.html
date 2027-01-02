@@ -491,6 +491,11 @@ function createPortableTree(data) {
 }
 </script>
 <script>
+document.querySelector(".skip-link").addEventListener("click", event => {
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  document.querySelector("main").focus();
+});
   const tree = JSON.parse(document.getElementById("product-tree-data").textContent);
   if (location.protocol === "file:") {
     document.getElementById("file-note").hidden = false;

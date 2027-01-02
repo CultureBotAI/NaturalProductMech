@@ -3,34 +3,21 @@
 {% block wrapclass %} wide{% endblock %}
 {% block content %}
 <h1>Corpus map</h1>
-<p class="lede">{{ map.n }} compounds projected from their record text into two dimensions
-{% if map.method %}({{ map.method|upper }} over {{ map.model }}){% else %}(2D projection){% endif %}.</p>
+<p class="lede">Nearby compounds have similar descriptions. The text includes filing pathways,
+activities and reported producers. For structural similarity, use the
+<a href="{{ root }}chemical-map.html">chemical structure map</a>.</p>
 
 <p class="meta" id="map-coverage">{{ plotted_count | default(map.hrefs|length) }} of the {{ total }} published records are plotted.
-{% if unplotted %}The coordinates come from <span class="mono">data/embeddings/corpus_map.json</span>,
-which is computed separately from these pages (<span class="mono">just embed</span>, then
-<span class="mono">just embed-map</span>) and has no point for
+{% if map.generated_at_utc %}Map generated <time datetime="{{ map.generated_at_utc }}">{{ map.generated_at_utc[:10] }}</time> (UTC).{% endif %}
+{% if unplotted %}The saved map has no point for
 {% for item in unplotted %}<a href="{{ item.href }}">{{ item.label }}</a> (<span class="mono">{{ item.identifier }}</span>){% if not loop.last %}, {% endif %}{% endfor %}.
 {% endif %}
-{% if dropped %}{{ dropped }} point{{ '' if dropped == 1 else 's' }} in that file
-name{{ 's' if dropped == 1 else '' }} an identifier no published record carries and
-{{ 'is' if dropped == 1 else 'are' }} not drawn: an embedding of what a record said under an
-identifier it no longer has would place the wrong record.{% endif %}</p>
+{% if dropped %}{{ dropped }} point{{ '' if dropped == 1 else 's' }} omitted because the
+saved identifier no longer matches a published record.{% endif %}</p>
 
-<p class="meta">Proximity means described similarly: same pathway,
-family, activity, producing organism, where it was found. Not structurally
-similar.</p>
-
-<p class="meta">Pathways separate without the projection being told them: <strong>84%</strong>
-of a compound's ten nearest neighbours share its filing pathway, against a 20% baseline.
-Measured on this corpus, not inherited.
-That is a property of the map you are looking at — the underlying embedding scores 83%{% if map.method | default('', true) | lower == "pacmap" %}, and
-PaCMAP tightens neighbourhoods by construction{% endif %}.</p>
-
-<p class="meta">Proximity means <strong>described similarly</strong> — same pathway,
-family, activity and producer — not structurally similar. These are text embeddings of
-what the corpus says about a compound; SMILES and InChI are deliberately excluded, because a
-sentence model reads them as noise. A chemical-similarity map is a different artifact.</p>
+<p class="meta"><code>just text-map</code> encodes each description with {{ map.model }}
+and projects the results into two dimensions with {{ 'PaCMAP' if map.method|lower == 'pacmap' else map.method }}.
+<code>just check-text-map</code> compares the saved inputs with the current records.</p>
 
 <div class="page-with-sidebar">
   <aside class="facet-sidebar" aria-label="Corpus map filters">
@@ -89,6 +76,7 @@ sentence model reads them as noise. A chemical-similarity map is a different art
   var cv = document.getElementById("corpus-map"), cx = cv.getContext("2d");
   var hover = document.getElementById("map-hover");
   var searchEl = document.getElementById("corpus-map-q");
+  var pathways = data.classes.map(function (c) { return c.replace(/_/g, " ").toLowerCase(); });
   var on = data.classes.map(function () { return true; });
   var pad = 24, W = cv.width, H = cv.height;
   if (window.location && window.location.search) {
@@ -116,15 +104,13 @@ sentence model reads them as noise. A chemical-similarity map is a different art
     if (!on[p[2]]) return false;
     if (!searchEl || !searchEl.value.trim()) return true;
     var q = searchEl.value.trim().toLowerCase();
-    var hay = (p[4] + " " + p[3] + " " + data.classes[p[2]]).toLowerCase();
+    var hay = (p[4] + " " + p[3] + " " + data.classes[p[2]] + " " + pathways[p[2]]).toLowerCase();
     return hay.indexOf(q) !== -1;
   }
   function px(p) { return [pad + p[0] * (W - 2 * pad), pad + (1 - p[1]) * (H - 2 * pad)]; }
-  function draw() {
-    var css = getComputedStyle(document.documentElement);
-    var colors = data.classes.map(function (_, i) {
-      return css.getPropertyValue("--cls" + i).trim() || "#888";
-    });
+  var table = document.getElementById("corpus-map-table");
+  var selectedId = null;
+  function remember() {
     if (window.history && window.history.replaceState) {
       var u = new URL(window.location.href);
       if (searchEl && searchEl.value.trim()) u.searchParams.set("q", searchEl.value.trim());
@@ -133,8 +119,14 @@ sentence model reads them as noise. A chemical-similarity map is a different art
       on.forEach(function (val, idx) { if (!val) offList.push(idx); });
       if (offList.length) u.searchParams.set("off", offList.join(","));
       else u.searchParams.delete("off");
-      window.history.replaceState(null, "", u);
+      window.history.replaceState({tableOpen: table.open, selectedId: selectedId}, "", u);
     }
+  }
+  function draw() {
+    var css = getComputedStyle(document.documentElement);
+    var colors = data.classes.map(function (_, i) {
+      return css.getPropertyValue("--cls" + i).trim() || "#888";
+    });
     cx.clearRect(0, 0, W, H);
     points.forEach(function (p) {
       if (!matches(p)) return;
@@ -144,13 +136,14 @@ sentence model reads them as noise. A chemical-similarity map is a different art
       cx.beginPath(); cx.arc(q[0], q[1], 2.6, 0, 6.2832); cx.fill();
     });
     cx.globalAlpha = 1;
-    renderTable();
   }
   // Include rows without coordinates in the filtered table, each row linking
   // its record. Built from the same embedded JSON, and only while it is open.
-  var table = document.getElementById("corpus-map-table");
   function renderTable() {
-    if (!table || !table.open) return;
+    if (!table.open) selectedId = null;
+    remember();
+    if (!table.open) return;
+    var selectedLink;
     var shown = data.points.filter(matches);
     var rows = document.createDocumentFragment();
     shown.forEach(function (p) {
@@ -159,14 +152,18 @@ sentence model reads them as noise. A chemical-similarity map is a different art
       name.scope = "row";
       var href = data.hrefs[p[3]];
       var link = document.createElement(href ? "a" : "span");
-      if (href) link.href = href;
+      if (href) {
+        link.href = href;
+        link.dataset.recordId = p[3];
+        if (p[3] === selectedId) selectedLink = link;
+      }
       link.textContent = p[4];
       name.appendChild(link);
       var id = document.createElement("td");
       id.className = "mono";
       id.textContent = p[3];
       var cls = document.createElement("td");
-      cls.textContent = data.classes[p[2]].replace(/_/g, " ").toLowerCase();
+      cls.textContent = pathways[p[2]];
       if (!hasPosition(p)) cls.append(" (no coordinates)");
       tr.append(name, id, cls);
       rows.appendChild(tr);
@@ -174,8 +171,29 @@ sentence model reads them as noise. A chemical-similarity map is a different art
     document.getElementById("corpus-map-table-body").replaceChildren(rows);
     document.getElementById("corpus-map-table-count").textContent =
       shown.filter(hasPosition).length + " of " + points.length + " plotted compounds, as searched and filtered above.";
+    if (selectedLink) selectedLink.focus();
   }
-  if (table) table.addEventListener("toggle", renderTable);
+  table.addEventListener("click", function (event) {
+    var link = event.target.closest("a[data-record-id]");
+    if (!link) return;
+    selectedId = link.dataset.recordId;
+    remember();
+  });
+  table.addEventListener("toggle", renderTable);
+  window.addEventListener("pageshow", function (event) {
+    var saved = window.history.state;
+    if (!saved || !saved.tableOpen) return;
+    var returning = event.persisted || performance.getEntriesByType("navigation")[0]?.type === "back_forward";
+    selectedId = returning ? saved.selectedId : null;
+    // A cached page already has an open table. A rebuilt page renders on toggle.
+    if (table.open) renderTable();
+    else table.open = true;
+  });
+  function filtersChanged() {
+    selectedId = null;
+    draw();
+    renderTable();
+  }
   function nearest(mx, my) {
     var best = null, bd = 144;
     points.forEach(function (p) {
@@ -188,14 +206,18 @@ sentence model reads them as noise. A chemical-similarity map is a different art
   cv.addEventListener("mousemove", function (e) {
     var r = cv.getBoundingClientRect();
     var p = nearest((e.clientX - r.left) * (W / r.width), (e.clientY - r.top) * (H / r.height));
-    hover.textContent = p ? p[4] + " — " + data.classes[p[2]].replace(/_/g, " ").toLowerCase()
+    hover.textContent = p ? p[4] + " — " + pathways[p[2]]
                           : "Hover a point for its name; click to open the record.";
     cv.style.cursor = p ? "pointer" : "default";
   });
   cv.addEventListener("click", function (e) {
     var r = cv.getBoundingClientRect();
     var p = nearest((e.clientX - r.left) * (W / r.width), (e.clientY - r.top) * (H / r.height));
-    if (p && data.hrefs[p[3]]) window.location = data.hrefs[p[3]];
+    if (p && data.hrefs[p[3]]) {
+      selectedId = p[3];
+      remember();
+      window.location = data.hrefs[p[3]];
+    }
   });
   document.querySelectorAll("#map-controls .legend").forEach(function (b) {
     b.addEventListener("click", function () {
@@ -203,10 +225,10 @@ sentence model reads them as noise. A chemical-similarity map is a different art
       on[i] = !on[i];
       b.setAttribute("aria-pressed", String(on[i]));
       b.classList.toggle("off", !on[i]);
-      draw();
+      filtersChanged();
     });
   });
-  if (searchEl) searchEl.addEventListener("input", draw);
+  if (searchEl) searchEl.addEventListener("input", filtersChanged);
   window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
   draw();
 })();

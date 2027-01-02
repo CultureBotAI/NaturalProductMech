@@ -170,6 +170,26 @@ def test_sequence_search_waits_for_data(tmp_path, success):
     assert result["waiting"]
 
 
+@pytest.mark.parametrize("width", [390, 1280])
+def test_overview_product_name_and_identifier_fit_the_box(tmp_path, width):
+    path = site.CORPUS_DIR / "terpenoids/10-oxodehydrodihydrobotrydial.yaml"
+    doc = yaml.safe_load(path.read_text())
+    record = render("record.html", r=site.build_record(path, doc), root="")
+    frame = f'<iframe width="{width}" height="844" srcdoc="{escape(record)}"></iframe>'
+    info = probe(tmp_path, f"<!doctype html><html><head></head><body>{frame}</body></html>", """
+        const doc = document.querySelector("iframe").contentDocument;
+        await doc.fonts.ready;
+        const svg = doc.querySelector(".mechanism-graph-wrap svg");
+        const box = svg.querySelectorAll("rect")[2].getBoundingClientRect();
+        const labels = [...svg.querySelectorAll("text")].slice(7, 9);
+        return labels.map(label => {
+          const bounds = label.getBoundingClientRect();
+          return [label.textContent, bounds.left >= box.left && bounds.right <= box.right];
+        });
+    """)
+    assert info == [[doc["label"], True], [doc["identifier"], True]]
+
+
 @pytest.mark.parametrize("width", [320, 390])
 @pytest.mark.parametrize("slug", ["dehydrohistidyltryptophanyldiketopiperazine", "anisomycin"])
 def test_linked_tags_fit_phone(tmp_path, slug, width, monkeypatch):
@@ -280,3 +300,28 @@ def test_text_map_does_not_plot_partial_rows(tmp_path):
     """)
     assert result[:3] == [2, 3, True]
     assert result[3].startswith("2 of 2 plotted compounds")
+
+
+def test_text_map_searches_both_spellings_of_the_displayed_pathway(tmp_path):
+    data = {"points": [[0, 1, 0, "a", "First"], [1, 0, 1, "b", "Other"]],
+            "classes": ["FATTY_ACIDS", "ALKALOIDS"], "hrefs": {}, "n": 2}
+    page = render("map.html", map=data, map_json=json.dumps(data), root="")
+    result = probe(tmp_path, page, """
+        const input = document.getElementById("corpus-map-q");
+        const table = document.getElementById("corpus-map-table");
+        table.open = true;
+        const canvas = document.getElementById("corpus-map");
+        const box = canvas.getBoundingClientRect();
+        return ["Fatty acids", "fatty_acids"].map(query => {
+          input.value = query;
+          input.dispatchEvent(new Event("input"));
+          canvas.dispatchEvent(new MouseEvent("mousemove", {
+            clientX: box.left + 24 * box.width / canvas.width,
+            clientY: box.top + 24 * box.height / canvas.height
+          }));
+          return [document.querySelector("#map-controls .legend").textContent,
+                  document.getElementById("map-hover").textContent,
+                  [...table.querySelectorAll("tbody tr")].map(row => row.cells[2].textContent)];
+        });
+    """, setup="history.replaceState = () => {};")
+    assert result == [["fatty acids", "First — fatty acids", ["fatty acids"]]] * 2

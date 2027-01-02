@@ -560,6 +560,11 @@ function createPortableTree(data) {
 }
 </script>
 <script>
+document.querySelector(".skip-link").addEventListener("click", event => {
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  document.querySelector("main").focus();
+});
   const snapshot = JSON.parse(document.getElementById("mech-tree-data").textContent);
   if (location.protocol === "http:" || location.protocol === "https:") {
     for (const record of snapshot.records) {

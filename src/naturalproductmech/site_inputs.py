@@ -234,7 +234,17 @@ def point(value):
     return tuple(value + [""] * (5 - len(value)))
 
 
+class MapReceipt(Shape):
+    text_sha256: dict[Text, Text]
+    encoder: dict
+    projection: dict
+    vectors_sha256: Text
+
+
 class TextMap(Shape):
+    generated_at_utc: Text | None = None
+    receipt: MapReceipt | None = Field(default=None, exclude=True)
+    map_sha256: Text | None = Field(default=None, exclude=True)
     method: Text
     model: Text
     n: int

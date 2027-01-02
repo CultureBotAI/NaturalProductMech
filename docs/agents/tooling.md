@@ -3,7 +3,7 @@
 Detail moved out of [AGENTS.md](../../AGENTS.md) (read by Claude Code as
 `CLAUDE.md`), whose rules apply to everything here. Read this page for the
 id<->label gate; for one-line notes on the reporting, source-queue,
-curation-queue, `new-history`, `chemical-map` and `embed` recipes; before
+curation-queue, `new-history`, `chemical-map` and `text-map` recipes; before
 interpreting or presenting the structure and text maps; before re-pinning claw,
 re-vendoring an artifact or debugging a `vendored-sync` or
 `tests/test_vendored_artifacts.py` failure; and before changing a dependency or
@@ -23,7 +23,8 @@ just review-queue      # the same, exhaustive, for `curate-yaml-record`
 just new-history       # scaffold a curation-history record (needs a claw checkout)
 
 just chemical-map      # recompute the structure map (needs the chemical-map extra)
-just embed             # retired, prints the migration instructions and exits
+just check-text-map    # compare saved inputs with the corpus, no model needed
+just text-map          # refresh the verified coordinates in the locked runtime
 ```
 
 ## The id<->label gate
@@ -35,22 +36,33 @@ and why — NCBITaxon above all — is in `conf/id_label_targets.yaml`.
 
 ## Structure and text maps
 
-Two maps, and they answer different questions. `just chemical-map` is
-structure only — chiral Morgan fingerprints and Tanimoto distance — so
-proximity means *chemically similar*. The historical corpus map groups
-records with similar descriptions of pathways, producers or activities.
-`just render` continues to display its committed coordinates.
+The [chemical structure map](../../pages/chemical-map.html) uses chiral
+Morgan fingerprints and Tanimoto distance. The
+[protein sequence map](../../pages/sequence-map.html) is separate. The [corpus map](../../pages/map.html) compares the text of
+record descriptions, including filing pathways. Its build and check use
+`src/naturalproductmech/text_map_inputs.py` to assemble those descriptions.
 
-`just embed`, `embed-dry`, `embed-canary`, `embed-map` and the two legacy
-Python scripts now exit without generating vectors or coordinates. For new
-text maps, follow the shared locked pipeline in claw's
-`src/kg_microbe_governance/artifacts/embedding-runtime/README.md`.
-Use a checkout that provides the NaturalProductMech input adapter, the
-`conf/embedding-runtime` lock and `scripts/embedding_pipeline.py`. This
-checkout lacks those prerequisites. In a provisioned checkout, inspect a
-small input first and run the pipeline's `embed` and `project` steps with
-`uv run --locked --project conf/embedding-runtime`. Keep the historical
-artifacts separate.
+Run `just check-text-map` to count changed descriptions, additions and
+removals. This check runs in `just qc` without loading model weights. It
+fails for a damaged map, a different encoder or fewer than 95% of current
+records with a point. Refresh to restore coverage or to reflect revised
+descriptions in the coordinates.
+The page uses live labels and filing pathways at the saved positions.
+
+To refresh the text map, use `just text-map` with Python 3.13 and the
+[locked runtime](https://github.com/CultureBotAI/culturebotai-claw/blob/main/src/kg_microbe_governance/artifacts/embedding-runtime/README.md)
+in `conf/embedding-runtime`. The first run needs the
+pinned BAAI/bge-large-en-v1.5 weights. With a populated cache, set
+`HF_HUB_OFFLINE=1` to avoid network access. The optional `--device`
+argument accepts `cpu`, `mps` or `cuda`. Keep the input text, reusable
+vectors and projection under the ignored `.temp/text-map/` directory.
+After editing descriptions, rerun `just text-map` from the repository root
+to reuse unchanged vectors.
+The command checks the full projection against the inputs and vectors,
+rereads the records, then atomically replaces
+`data/embeddings/corpus_map.json`. Run `just check-text-map` and
+`just render` to verify the inputs and update the site. Rendering alone
+keeps the saved projection date. The old `embed` recipes remain retired.
 
 ## Claw-vendored artifacts
 

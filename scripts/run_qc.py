@@ -56,6 +56,11 @@ COMMANDS = [
         "Closed-mode validation checks every record's shape, including unknown fields.",
     ),
     (
+        "text map",
+        [sys.executable, "-m", "scripts.text_map", "check"],
+        "Report text changes and require an intact map covering at least 95% of current records.",
+    ),
+    (
         "generated site",
         [sys.executable, "scripts/render_pages.py", "--check"],
         "pages/ is in step with the corpus. The site is committed, so it goes stale "
