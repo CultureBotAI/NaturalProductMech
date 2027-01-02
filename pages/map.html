@@ -105,6 +105,7 @@ and projects the results into two dimensions with PaCMAP.
   var cv = document.getElementById("corpus-map"), cx = cv.getContext("2d");
   var hover = document.getElementById("map-hover");
   var searchEl = document.getElementById("corpus-map-q");
+  var pathways = data.classes.map(function (c) { return c.replace(/_/g, " ").toLowerCase(); });
   var on = data.classes.map(function () { return true; });
   var pad = 24, W = cv.width, H = cv.height;
   if (window.location && window.location.search) {
@@ -132,7 +133,7 @@ and projects the results into two dimensions with PaCMAP.
     if (!on[p[2]]) return false;
     if (!searchEl || !searchEl.value.trim()) return true;
     var q = searchEl.value.trim().toLowerCase();
-    var hay = (p[4] + " " + p[3] + " " + data.classes[p[2]]).toLowerCase();
+    var hay = (p[4] + " " + p[3] + " " + data.classes[p[2]] + " " + pathways[p[2]]).toLowerCase();
     return hay.indexOf(q) !== -1;
   }
   function px(p) { return [pad + p[0] * (W - 2 * pad), pad + (1 - p[1]) * (H - 2 * pad)]; }
@@ -182,7 +183,7 @@ and projects the results into two dimensions with PaCMAP.
       id.className = "mono";
       id.textContent = p[3];
       var cls = document.createElement("td");
-      cls.textContent = data.classes[p[2]].replace(/_/g, " ").toLowerCase();
+      cls.textContent = pathways[p[2]];
       if (!hasPosition(p)) cls.append(" (no coordinates)");
       tr.append(name, id, cls);
       rows.appendChild(tr);
@@ -204,7 +205,7 @@ and projects the results into two dimensions with PaCMAP.
   cv.addEventListener("mousemove", function (e) {
     var r = cv.getBoundingClientRect();
     var p = nearest((e.clientX - r.left) * (W / r.width), (e.clientY - r.top) * (H / r.height));
-    hover.textContent = p ? p[4] + " — " + data.classes[p[2]].replace(/_/g, " ").toLowerCase()
+    hover.textContent = p ? p[4] + " — " + pathways[p[2]]
                           : "Hover a point for its name; click to open the record.";
     cv.style.cursor = p ? "pointer" : "default";
   });
