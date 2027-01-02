@@ -492,11 +492,13 @@ def test_aggregate_pages_date_the_corpus_and_record_pages_date_their_record(load
     for text in [page("404.html"), (REPO_ROOT / "404.html").read_text(encoding="utf-8"),
                  *(path.read_text(encoding="utf-8") for path in committed_record_pages()[:200])]:
         assert not re.search(r"Corpus as of|SHA-256|records ·|retrieved", footer(text))
+    # A freshly seeded record can share the corpus timestamp. Older records
+    # still distinguish a per-record date from a site-wide one.
     dates = {record["href"]: record["updated"] for _path, _doc, record in corpus}
-    for rel in ["alkaloids/anisomycin.html", "polyketides/rabelomycin.html"]:
-        # Records last curated before the corpus date, so the two cannot be confused.
-        assert dates[rel] and dates[rel] != stamp, rel
-        assert f"Record last updated {dates[rel]}, its latest curation event." in footer(page(rel)), rel
+    assert any(updated and updated < stamp for updated in dates.values())
+    for rel, updated in dates.items():
+        assert updated, rel
+        assert f"Record last updated {updated}, its latest curation event." in footer(page(rel)), rel
 
 
 def test_a_record_page_does_not_change_when_another_record_does(tmp_path, monkeypatch):

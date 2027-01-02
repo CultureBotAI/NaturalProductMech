@@ -23,7 +23,7 @@ def test_xref_exclusion_is_exact_and_does_not_change_other_claims():
     assert decision["xref"] == "pubchem:644246"
     before, = seed.build_records({"mibig_compounds": [source]})
     after, = seed.build_records({"mibig_compounds": [source], "mibig_xref_exclusions": [decision]})
-    assert before["xrefs"] == ["pubchem:90658043", "pubchem:644246"]
+    assert before["xrefs"] == ["pubchem:90658043"]  # identity alone excludes 644246
     assert after["xrefs"] == ["pubchem:90658043"]
     before.pop("xrefs")
     after.pop("xrefs")

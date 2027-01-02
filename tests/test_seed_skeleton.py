@@ -181,6 +181,10 @@ def test_an_unrecognised_inventory_does_not_silently_produce_nothing():
     assert seed.build_records({"something_unknown": [{"a": "b"}]}) == []
 
 
+# The synthetic ethanol case has its own offline property, outside the corpus.
+ETHANOL = {"pubchem_compound_keys": [{"cid": "702", "standard_inchi_key": "LFQSCWFLJHTTHZ-UHFFFAOYSA-N"}]}
+
+
 def test_a_mibig_row_becomes_a_record_with_its_producer_and_cluster():
     """One row in, one record out, with the claims the row supports."""
     row = {
@@ -199,7 +203,7 @@ def test_a_mibig_row_becomes_a_record_with_its_producer_and_cluster():
         "primary_reference": "PMID:12345678", "reference_basis": "ENTRY",
     }
     records = seed.build_records({
-        "mibig_compounds": [row],
+        **ETHANOL, "mibig_compounds": [row],
         "taxon_groups": [{"taxon_id": "NCBITaxon:1883", "taxon_group": "ACTINOBACTERIAL"}],
     })
     assert len(records) == 1
@@ -1028,7 +1032,7 @@ def test_bioactivity_summary_is_derived_only_from_classified_observations():
         "depositor": "DTP/NCI", "activity_outcome": "Active", "activity_name": "IC50",
         "activity_value_um": "2.5", "target_accession": "", "reference": "PMID:1",
     }
-    doc = seed.build_records({"mibig_compounds": [MIBIG_ROW], "pubchem_bioassay": [row]})[0]
+    doc = seed.build_records({**ETHANOL, "mibig_compounds": [MIBIG_ROW], "pubchem_bioassay": [row]})[0]
     assert doc["bioactivity_summary"] == ["CYTOTOXIC"]
     observation = doc["bioactivities"][0]
     assert observation["activity_class"] == "CYTOTOXIC"
@@ -1043,7 +1047,7 @@ def test_an_unclassifiable_assay_yields_no_summary_rather_than_a_guess():
         "activity_outcome": "Active", "activity_name": "", "activity_value_um": "",
         "target_accession": "", "reference": "",
     }
-    doc = seed.build_records({"mibig_compounds": [MIBIG_ROW], "pubchem_bioassay": [row]})[0]
+    doc = seed.build_records({**ETHANOL, "mibig_compounds": [MIBIG_ROW], "pubchem_bioassay": [row]})[0]
     assert doc["bioactivities"][0]["call"] == "ACTIVE"
     assert "activity_class" not in doc["bioactivities"][0]
     assert "bioactivity_summary" not in doc
@@ -1077,7 +1081,7 @@ def test_numeric_bioassay_preserves_outcome_and_endpoint(outcome, call, endpoint
         "depositor": "DTP/NCI", "activity_outcome": outcome, "activity_name": endpoint,
         "activity_value_um": "0.3663", "target_accession": "", "reference": "",
     }
-    doc = seed.build_records({"mibig_compounds": [MIBIG_ROW], "pubchem_bioassay": [row]})[0]
+    doc = seed.build_records({**ETHANOL, "mibig_compounds": [MIBIG_ROW], "pubchem_bioassay": [row]})[0]
     observation = doc["bioactivities"][0]
     assert observation["call"] == call
     assert observation["measurement_type"] == measurement
@@ -1103,7 +1107,7 @@ def test_endpoint_and_outcome_survive_the_observation_cap(monkeypatch):
         "activity_outcome": "Inconclusive", "activity_name": "Potency",
         "activity_value_um": "2.5", "target_accession": "", "reference": "",
     }
-    doc = seed.build_records({"mibig_compounds": [MIBIG_ROW], "pubchem_bioassay": [row, row]})[0]
+    doc = seed.build_records({**ETHANOL, "mibig_compounds": [MIBIG_ROW], "pubchem_bioassay": [row, row]})[0]
     observation = doc["bioactivities"][0]
     assert observation["call"] == "NOT_DETERMINED"
     assert "Source outcome: Inconclusive." in observation["evidence"][0]["notes"]
@@ -1121,7 +1125,7 @@ def test_nonnumeric_import_does_not_invent_active(outcome, call):
         "activity_outcome": outcome, "activity_name": "", "activity_value_um": "",
         "target_accession": "", "reference": "",
     }
-    doc = seed.build_records({"mibig_compounds": [MIBIG_ROW], "pubchem_bioassay": [row]})[0]
+    doc = seed.build_records({**ETHANOL, "mibig_compounds": [MIBIG_ROW], "pubchem_bioassay": [row]})[0]
     assert doc["bioactivities"][0]["call"] == call
     assert "value" not in doc["bioactivities"][0]
     assert "bioactivity_summary" not in doc
@@ -1136,7 +1140,7 @@ def test_pubchem_pdb_chain_accessions_are_not_relabelled_as_uniprot():
         "activity_value_um": "2.5", "target_accession": "2HDS_A", "reference": "",
     }
 
-    observation = seed.build_records({"mibig_compounds": [MIBIG_ROW], "pubchem_bioassay": [row]})[
+    observation = seed.build_records({**ETHANOL, "mibig_compounds": [MIBIG_ROW], "pubchem_bioassay": [row]})[
         0
     ]["bioactivities"][0]
 
@@ -1153,7 +1157,7 @@ def test_pubchem_uniprot_accessions_stay_as_uniprot_curies():
         "target_accession": " P24666 ", "reference": "",
     }
 
-    observation = seed.build_records({"mibig_compounds": [MIBIG_ROW], "pubchem_bioassay": [row]})[
+    observation = seed.build_records({**ETHANOL, "mibig_compounds": [MIBIG_ROW], "pubchem_bioassay": [row]})[
         0
     ]["bioactivities"][0]
 

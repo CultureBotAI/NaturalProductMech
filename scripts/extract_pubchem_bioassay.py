@@ -9,7 +9,8 @@ Where the slice comes from
 --------------------------
 PubChem has no natural-product flag, so the natural-product slice has to be
 CONSTRUCTED rather than selected: the corpus's own structures carry PubChem CID
-cross-references from MIBiG, and those CIDs are what is queried. That makes this
+cross-references from MIBiG. Only full-key matches to a pinned PubChem property
+are queried. Check the live property again before accepting new results. That makes this
 a source which thickens existing records and cannot introduce them.
 
 What survives, and why most rows do not
@@ -20,7 +21,8 @@ a potency. PubChem's assay summaries carry both kinds in one table, so:
 
 * a row with a numeric value and a named activity becomes a measurement, with
   the assay name as its method;
-* a row with only an outcome becomes a CALL — `ACTIVE`, `INACTIVE` — carrying
+* the AID 1195 dose listing stays in raw data as metadata only;
+* a row with only an experimental outcome becomes a CALL — `ACTIVE`, `INACTIVE` — carrying
   its assay, and never a value;
 * a row with neither is dropped.
 
@@ -48,11 +50,21 @@ from pathlib import Path
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT / "src"))
+
+from naturalproductmech.pubchem import (  # noqa: E402
+    DOSE_SOURCE,
+    DOSE_TITLE,
+    compound_keys,
+    dose_listing,
+)
+
 RAW_DIR = REPO_ROOT / "data" / "raw"
 CORPUS_DIR = REPO_ROOT / "data" / "natural_products"
 MANIFEST_PATH = RAW_DIR / "MANIFEST.yaml"
 INVENTORY_NAME = "pubchem_bioassay.tsv"
 
+PROPERTY = "https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/cid/{cid}/property/InChIKey/JSON"
 SUMMARY = "https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/cid/{cid}/assaysummary/JSON"
 ASSAY_META = "https://pubchem.ncbi.nlm.nih.gov/rest/pug/assay/aid/{aids}/description/JSON"
 
@@ -80,14 +92,10 @@ def sha256_of(path: Path) -> str:
 
 
 def cid_to_key() -> dict[str, str]:
-    """PubChem CID -> Standard InChIKey, from the corpus's own cross-references.
-
-    Read from the records rather than an inventory because the xrefs are what
-    the seeder actually wrote, so this queries exactly the compounds the corpus
-    claims a PubChem identity for.
-    Raw owner YAML is sufficient: this reads chemical identity, not mechanisms.
-    """
+    """Keep only the owner whose entire key matches the PubChem property."""
+    verified = compound_keys()
     mapping: dict[str, str] = {}
+    withheld = 0
     for path in sorted(CORPUS_DIR.rglob("*.yaml")):
         doc = yaml.safe_load(path.read_text(encoding="utf-8"))
         if not isinstance(doc, dict):
@@ -97,7 +105,13 @@ def cid_to_key() -> dict[str, str]:
             continue
         for xref in doc.get("xrefs") or []:
             if xref.startswith("pubchem:"):
-                mapping.setdefault(xref.split(":", 1)[1], key)
+                cid = xref.removeprefix("pubchem:")
+                if verified.get(cid) == key:
+                    mapping[cid] = key
+                else:
+                    withheld += 1
+    if withheld:
+        print(f"Withheld {withheld} PubChem links without an exact owner", file=sys.stderr)
     return mapping
 
 
@@ -134,6 +148,21 @@ def write_inventory(path: Path, rows: list[dict[str, str]]) -> None:
         writer.writerows(sorted(rows, key=lambda r: (r["standard_inchi_key"], r["aid"])))
 
 
+def check_dose_protocol() -> None:
+    """Pin the interpretation to the archived EPA protocol, including its version."""
+    payload = fetch(ASSAY_META.format(aids="1195")) or {}
+    time.sleep(POLITE_DELAY)
+    items = payload.get("PC_AssayContainer") or []
+    desc = items[0]["assay"]["descr"] if len(items) == 1 else {}
+    protocol = json.dumps(desc.get("protocol"), ensure_ascii=False).encode()
+    if (desc.get("aid") != {"id": 1195, "version": 1}
+            or desc.get("name") != DOSE_TITLE
+            or desc.get("aid_source", {}).get("db", {}).get("name") != DOSE_SOURCE
+            or hashlib.sha256(protocol).hexdigest() !=
+            "d44ed9511c3ce8ac5cd6131aded409949864c1545ed59dbb5a25efee4795f3ca"):
+        raise ValueError("Missing or changed PubChem AID 1195 protocol; review before refresh")
+
+
 def rows_from_summary(payload: dict, cid: str, key: str, counts: Counter) -> list[dict[str, str]]:
     table = payload.get("Table") or {}
     columns = list((table.get("Columns") or {}).get("Column", []))
@@ -147,6 +176,8 @@ def rows_from_summary(payload: dict, cid: str, key: str, counts: Counter) -> lis
         cell = entry.get("Cell") or []
         value = partial(cell_value, cell)
 
+        if value("CID") and value("CID") != cid:
+            raise ValueError(f"Assay summary contains another compound for CID {cid}")
         outcome = value("Activity Outcome")
         activity_value = value("Activity Value [uM]")
         activity_name = value("Activity Name")
@@ -155,7 +186,10 @@ def rows_from_summary(payload: dict, cid: str, key: str, counts: Counter) -> lis
         # A value with no activity name has no method attached; an outcome with
         # no assay name has nothing to attribute the call to. Both fail the
         # corpus's evidence rules and are counted rather than coerced.
-        if activity_value and activity_name:
+        dose = value("AID") == "1195"
+        if dose:
+            check_dose_protocol()
+        elif activity_value and activity_name:
             counts["measurements"] += 1
         elif outcome and assay_name:
             counts["calls"] += 1
@@ -166,7 +200,7 @@ def rows_from_summary(payload: dict, cid: str, key: str, counts: Counter) -> lis
         # An Inactive or Unspecified outcome with no value is not evidence a
         # curator will act on, and there are 107,000 of them. Measurements and
         # positive calls are what a record can carry.
-        if not (activity_value and activity_name) and outcome != "Active":
+        if not dose and not (activity_value and activity_name) and outcome != "Active":
             counts["rejected_not_a_measurement_or_active_call"] += 1
             continue
 
@@ -177,13 +211,15 @@ def rows_from_summary(payload: dict, cid: str, key: str, counts: Counter) -> lis
             "aid": value("AID"),
             "assay_name": " ".join(assay_name.split())[:300],
             "assay_type": value("Assay Type"),
-            "depositor": "",
+            "depositor": DOSE_SOURCE if dose else "",
             "activity_outcome": outcome,
             "activity_name": activity_name,
             "activity_value_um": activity_value,
             "target_accession": value("Target Accession"),
             "reference": f"PMID:{pmid}" if pmid.isdigit() else "",
         })
+        if dose_listing(rows[-1]):
+            counts["administrative_dose"] += 1
     return rows
 
 
@@ -249,12 +285,14 @@ def main() -> int:
     mapping = cid_to_key()
     inventory_path = RAW_DIR / INVENTORY_NAME
     existing = read_inventory(inventory_path)
-    done = {row["cid"] for row in existing}
+    # A historical row stamped with a different key cannot complete this pair.
+    done = {r["cid"] for r in existing if mapping.get(r["cid"]) == r["standard_inchi_key"]}
     todo = [cid for cid in sorted(mapping) if cid not in done]
 
     print(f"corpus CIDs to query : {len(mapping)}", file=sys.stderr)
     print(f"already queried      : {len(done)}", file=sys.stderr)
-    print(f"calls this run       : {len(todo)}", file=sys.stderr)
+    budget = 1 if args.canary else (args.limit or len(todo))
+    print(f"CIDs this run        : {len(todo[:budget])}", file=sys.stderr)
 
     if args.dry_run:
         print("dry run: nothing sent, nothing written", file=sys.stderr)
@@ -263,59 +301,40 @@ def main() -> int:
         print("nothing to do", file=sys.stderr)
         return 0
 
-    budget = 1 if args.canary else (args.limit or len(todo))
     counts: Counter[str] = Counter()
-    rows = list(existing)
-    queried = 0
-
-    for cid in todo:
-        if queried >= budget:
-            break
+    pending: list[dict[str, str]] = []
+    for cid in todo[:budget]:
         try:
+            properties = fetch(PROPERTY.format(cid=cid)) or {}
+            time.sleep(POLITE_DELAY)
+            found = properties.get("PropertyTable", {}).get("Properties", [])
+            if (len(found) != 1 or str(found[0].get("CID")) != cid
+                    or found[0].get("InChIKey") != mapping[cid]):
+                raise ValueError("missing or changed PubChem compound identity")
             payload = fetch(SUMMARY.format(cid=cid))
-        except Exception as exc:  # noqa: BLE001 - one bad CID must not end the batch
-            counts[f"error_{type(exc).__name__}"] += 1
-            if counts.total() > 200:
-                print("too many errors; stopping", file=sys.stderr)
-                break
-            continue
-        queried += 1
-        counts["cids_queried"] += 1
-        if payload is None:
-            counts["cids_without_assay_data"] += 1
-        else:
-            new = rows_from_summary(payload, cid, mapping[cid], counts)
-            rows.extend(new)
-            if new:
-                counts["cids_with_rows"] += 1
-        # Mark the CID as queried even when it returned nothing, so a resumed
-        # run does not ask again for every empty one.
-        if payload is None:
-            rows.append({c: "" for c in COLUMNS} | {
-                "standard_inchi_key": mapping[cid], "cid": cid, "aid": "",
-                "assay_name": "(no assay data)",
-            })
-        if queried % 100 == 0:
-            write_inventory(inventory_path, rows)
-            print(f"  {queried}/{budget} CIDs queried", file=sys.stderr)
-        time.sleep(POLITE_DELAY)
+            time.sleep(POLITE_DELAY)
+            counts["cids_queried"] += 1
+            if payload is None:
+                counts["cids_without_assay_data"] += 1
+                pending.append({c: "" for c in COLUMNS} | {
+                    "standard_inchi_key": mapping[cid], "cid": cid, "aid": "",
+                    "assay_name": "(no assay data)",
+                })
+            else:
+                new = rows_from_summary(payload, cid, mapping[cid], counts)
+                pending.extend(new)
+                if new:
+                    counts["cids_with_rows"] += 1
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(f"CID {cid}: {exc}. Stopping before writing inventory.", file=sys.stderr)
+            return 1
 
-    if not args.canary:
-        try:
-            counts.update(add_depositors([r for r in rows if r["aid"]]))
-        except Exception as exc:  # noqa: BLE001
-            # The expensive part is the 1,207 CID calls already made. Never
-            # discard them because an optional enrichment pass failed.
-            counts["depositor_pass_failed"] += 1
-            print(f"depositor pass failed ({type(exc).__name__}: {exc}); "
-                  f"rows are written without it", file=sys.stderr)
-        else:
-            # Only safe once depositors are known: a row with no depositor
-            # cannot be shown to be excludable, so the filter runs here rather
-            # than defaulting to keeping unknown provenance.
-            rows, excluded = drop_excluded_depositors(rows)
-            counts.update(excluded)
-
+    # Never refresh the depositors of historical rows or rewrite an old owner key.
+    # A canary also marks its CID done, so finish its source checks now.
+    counts.update(add_depositors([r for r in pending if r["aid"] and not r["depositor"]]))
+    pending, excluded = drop_excluded_depositors(pending)
+    counts.update(excluded)
+    rows = existing + pending
     write_inventory(inventory_path, rows)
     manifest = yaml.safe_load(MANIFEST_PATH.read_text(encoding="utf-8")) or {}
     manifest["retrieved_on"] = time.strftime("%Y-%m-%d")

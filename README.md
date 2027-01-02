@@ -68,8 +68,8 @@ field coverage (records carrying at least one item):
   occurrences                          2351
   biosynthetic_gene_clusters           3123
   biosynthetic_pathway                  216
-  bioactivities                         174
-  bioactivity_summary                   314
+  bioactivities                         140
+  bioactivity_summary                   290
   molecular_targets                      35
   causal_graphs                         317
   related_records                       217

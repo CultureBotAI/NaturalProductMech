@@ -42,7 +42,7 @@ def test_exact_owner_only_and_raw_source_preserved(inputs):
     assert "BGC0000467:1" in discussion["resolution_note"]
     assert "pubchem:5462519" in discussion["resolution_note"]
     assert inputs["mibig_xref_exclusions"][0]["expected_source_row_sha256"] in discussion["resolution_note"]
-    owner["xrefs"].append("pubchem:5462519")
+    assert "pubchem:5462519" not in before_by_id[owner["identifier"]]["xrefs"]
     assert after_by_id == before_by_id
 
 
@@ -166,7 +166,7 @@ def test_bacilysin_withholds_only_two_nonexact_xrefs(bacilysin_inputs):
     atlas = next(d for d in discussions if "npatlas" in d["discussion_id"])
     assert "historical version 1" in atlas["resolution_note"]
     assert "stereo disagreement is unresolved" in atlas["resolution_note"]
-    owner["xrefs"] = ["npatlas:NPA015870", "pubchem:160175"]
+    owner["xrefs"] = ["npatlas:NPA015870"]  # PubChem is already withheld by the key check
     assert after == baseline
     assert original == bacilysin_inputs
 

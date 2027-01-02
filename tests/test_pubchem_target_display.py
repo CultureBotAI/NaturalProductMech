@@ -6,7 +6,7 @@ from html import escape
 import pytest
 
 from scripts.extract_pubchem_bioassay import rows_from_summary
-from tests.test_seed_skeleton import MIBIG_ROW, seed
+from tests.test_seed_skeleton import ETHANOL, MIBIG_ROW, seed
 from tests.test_website_audit import record, render
 
 
@@ -22,7 +22,7 @@ def test_extracted_target_reaches_the_visible_assay_cell(accession, expected, gr
         "Row": [{"Cell": ["1", "Example assay", "Active", accession]}],
     }}
     rows = rows_from_summary(summary, "702", MIBIG_ROW["standard_inchi_key"], Counter())
-    doc, = seed.build_records({"mibig_compounds": [MIBIG_ROW], "pubchem_bioassay": rows})
+    doc, = seed.build_records({**ETHANOL, "mibig_compounds": [MIBIG_ROW], "pubchem_bioassay": rows})
     observation, = doc["bioactivities"]
     assert observation.get("target_enzyme") == grounded
     page = render("record.html", r=record(doc))
